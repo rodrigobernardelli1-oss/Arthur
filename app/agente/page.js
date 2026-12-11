@@ -6,6 +6,16 @@ import { supabase } from "../../lib/supabase";
 
 const INITIAL = { role: "assistant", content: "Olá! Sou o Agente Arthur. Pergunte sobre os dados disponíveis do sistema ou anexe uma imagem/PDF para eu analisar." };
 
+function instantReply(message, hasFile) {
+  if (hasFile) return null;
+  const normalized = message.trim().toLocaleLowerCase("pt-BR").replace(/[!?,.\s🙂😊👋]+$/u, "");
+  if (/^(oi|olá|ola|bom dia|boa tarde|boa noite|e aí|eai|tudo bem|tudo bom)$/.test(normalized)) {
+    return "Oi, Rodrigo! Tudo certo? 😊 O que você precisa resolver hoje? Posso consultar os dados disponíveis ou analisar uma imagem/PDF que você enviar.";
+  }
+  if (/^(obrigado|obrigada|valeu|obg)$/.test(normalized)) return "Por nada, Rodrigo! Se precisar, é só me chamar.";
+  return null;
+}
+
 export default function Agente() {
   const [messages, setMessages] = useState([INITIAL]);
   const [text, setText] = useState("");
@@ -38,8 +48,14 @@ export default function Agente() {
   async function send() {
     const prompt = text.trim() || (file ? "Analise o arquivo anexado e resuma as informações importantes." : "");
     if (!prompt || busy) return;
-    setBusy(true); setError("");
     const userMessage = { role: "user", content: prompt, fileName: file?.name || null };
+    const quickReply = instantReply(prompt, Boolean(file));
+    if (quickReply) {
+      setMessages((old) => [...old, userMessage, { role: "assistant", content: quickReply }]);
+      setText("");
+      return;
+    }
+    setBusy(true); setError("");
     const previous = messages.slice(-8).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo anexado: ${m.fileName}]` : m.content }));
     setMessages((old) => [...old, userMessage]); setText("");
     const upload = file; setFile(null); if (fileRef.current) fileRef.current.value = "";
