@@ -2,7 +2,9 @@ import { createClient } from "@supabase/supabase-js";
 import { createHash } from "node:crypto";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+// Vercel Hobby com Fluid Compute permite até 300 s por função. Isso dá espaço
+// para consultas lentas sem inventar que o serviço é ilimitado.
+export const maxDuration = 300;
 
 // Só estas fontes visíveis no sistema são consultadas pelo agente. A consulta
 // usa o token do usuário conectado, portanto as políticas RLS continuam ativas.
@@ -95,9 +97,10 @@ function parseBrazilDate(value) {
   return m ? `${m[3]}-${m[2]}-${m[1]}` : String(value || "");
 }
 
-async function querySource(supabase, args) {
+async function querySource(supabase, args, onProgress = () => {}) {
   const cfg = SOURCES[args.source];
   if (!cfg) return { error: "Fonte indisponível. Escolha uma das fontes liberadas." };
+  onProgress(`Procurando registros em ${cfg.label}…`);
 
   let snapshotDate = null;
   if (cfg.snapshotColumn) {
@@ -180,7 +183,7 @@ function todaySaoPaulo() {
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
-export async function POST(request) {
+async function handleAgent(request, onProgress = () => {}) {
   try {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -194,6 +197,7 @@ export async function POST(request) {
     const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
     if (!token) return json(401, { error: "Sua sessão expirou. Saia e entre novamente no Arthur." });
 
+    onProgress("Conferindo sua sessão…");
     const supabase = createClient(supabaseUrl, anonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
       global: { headers: { Authorization: `Bearer ${token}` } }
@@ -209,6 +213,8 @@ export async function POST(request) {
       return json(400, { error: "Anexe uma imagem PNG/JPEG/WebP ou PDF de até 3 MB." });
     }
     const conversationId = typeof body.conversationId === "string" && /^[0-9a-f-]{36}$/i.test(body.conversationId) ? body.conversationId : null;
+    if (attachment) onProgress("Lendo o arquivo anexado…");
+    else onProgress("Entendendo o que você pediu…");
 
     const requestedModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
     const geminiModel = requestedModel.split("/").pop();
@@ -292,19 +298,27 @@ export async function POST(request) {
 
     async function saveTurn(answer) {
       if (!conversationId) return false;
+      const conversationTitle = String(body.conversationTitle || "").trim();
+      const title = !conversationTitle || conversationTitle === "Nova conversa" ? message.slice(0, 72) : conversationTitle.slice(0, 100);
+      const { error: conversationError } = await supabase.from("arthur_conversas").upsert({
+        id: conversationId, titulo: title, atualizado_em: new Date().toISOString()
+      }, { onConflict: "id" });
+      if (conversationError) console.error("Conversa Arthur não salva:", conversationError.code, conversationError.message);
+      onProgress("Salvando esta conversa…");
       const { error } = await supabase.from("arthur_mensagens").upsert([
         { conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: message, anexo: attachment ? { filename: String(attachment.filename || "anexo").slice(0, 200), mimeType: attachment.mimeType } : null },
         { conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: answer }
       ], { onConflict: "request_id,papel", ignoreDuplicates: true });
       if (error) console.error("Histórico Arthur não salvo:", error.code, error.message);
-      return !error;
+      return !error && !conversationError;
     }
 
     async function askGateway() {
+      onProgress("Consultando o modelo de IA…");
       const response = await fetch("https://ai-gateway.vercel.sh/v1/responses", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${gatewayKey}` },
-        signal: AbortSignal.timeout(18000),
+        signal: AbortSignal.timeout(75000),
         body: JSON.stringify({ model: gatewayModel, instructions: systemInstruction, input, tools: [declaration, ...writeDeclarations], tool_choice: "auto", max_output_tokens: 1400, store: false })
       });
       const raw = await response.text();
@@ -320,11 +334,12 @@ export async function POST(request) {
       const models = [...new Set([geminiModel, fallbackModel])];
       let lastError;
       for (const selectedModel of models) {
+        onProgress(selectedModel === geminiModel ? "Analisando sua solicitação com Gemini…" : "O primeiro modelo está ocupado; tentando uma alternativa…");
         let response;
         try {
           response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(selectedModel)}:generateContent`, {
             method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": googleKey },
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(75000),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemInstruction }] }, contents: googleContents,
               tools: [{ functionDeclarations }], generationConfig: { temperature: 0.2, maxOutputTokens: 1400 }
@@ -375,6 +390,7 @@ export async function POST(request) {
         const historySaved = await saveTurn(answer);
         return json(200, { answer, historySaved });
       }
+      onProgress("Conferindo os registros encontrados…");
       if (useGeminiDirect) googleContents.push(googleModelContent);
       else input.push(...output);
       for (const call of calls) {
@@ -382,7 +398,7 @@ export async function POST(request) {
         try { args = JSON.parse(call.arguments || "{}"); } catch {}
         let toolResult;
         if (call.name === "consultar_dados") {
-          toolResult = await querySource(supabase, args);
+          toolResult = await querySource(supabase, args, onProgress);
         } else if (call.name === "salvar_memoria") {
           if (!explicitlyRequestsWrite(message, "memory")) {
             toolResult = { error: "Não gravei a memória: aguardo um pedido explícito para lembrar ou guardar essa informação." };
@@ -467,8 +483,40 @@ export async function POST(request) {
   } catch (error) {
     console.error("Agente Arthur:", error?.message || error);
     const message = error?.name === "TimeoutError" || error?.name === "AbortError"
-      ? "A IA demorou mais que o limite desta consulta. Tente novamente com um pedido mais curto."
+      ? "A conexão com a IA foi interrompida depois de aguardar a resposta. Seu pedido continua no chat; tente novamente em instantes."
       : (error?.message || "Não consegui concluir agora.");
     return json(502, { error: String(message).slice(0, 300) });
   }
+}
+
+export async function POST(request) {
+  const encoder = new TextEncoder();
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (event) => {
+        if (cancelled) return;
+        try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); } catch { cancelled = true; }
+      };
+      send({ type: "progress", message: "Iniciando consulta…" });
+      void (async () => {
+        try {
+          const response = await handleAgent(request, (message) => send({ type: "progress", message }));
+          const payload = await response.json();
+          send({ type: "done", ok: response.ok, payload });
+          if (!cancelled) controller.close();
+        } catch (error) {
+          send({ type: "done", ok: false, payload: { error: error?.message || "Não consegui concluir agora." } });
+          if (!cancelled) controller.close();
+        }
+      })();
+    },
+    cancel() { cancelled = true; }
+  });
+  return new Response(stream, { status: 200, headers: {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no"
+  } });
 }
