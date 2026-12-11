@@ -129,7 +129,7 @@ export async function POST(request) {
       return json(400, { error: "Anexe uma imagem PNG/JPEG/WebP ou PDF de até 3 MB." });
     }
 
-    const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+    const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
     const declaration = {
       name: "consultar_dados",
       description: "Consulta somente leitura as fontes de dados liberadas do Arthur. Use para responder perguntas sobre contas a receber, ordens de produção e compras de cordões. Para total numérico use operation=sum e field. Para histórico de contas a receber, informe snapshot_date apenas se o usuário pedir uma data-base específica; caso contrário usa a fotografia mais recente.",
