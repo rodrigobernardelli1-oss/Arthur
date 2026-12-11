@@ -173,8 +173,11 @@ export async function POST(request) {
   try {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    const gatewayKey = process.env.AI_GATEWAY_API_KEY || process.env.GEMINI_API_KEY;
-    if (!supabaseUrl || !anonKey || !gatewayKey) return json(500, { error: "Falta configurar NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY ou a chave do Vercel AI Gateway (AI_GATEWAY_API_KEY)." });
+    // Em produção, a Vercel fornece VERCEL_OIDC_TOKEN para autenticar no Gateway.
+    // Fora da Vercel, use AI_GATEWAY_API_KEY. Não reutilize GEMINI_API_KEY aqui:
+    // uma chave Google enviada ao Gateway causa erro 401 e bloqueia o OIDC.
+    const gatewayKey = process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN;
+    if (!supabaseUrl || !anonKey || !gatewayKey) return json(500, { error: "Configure as variáveis do Supabase e habilite AI Gateway/OIDC na Vercel ou defina AI_GATEWAY_API_KEY." });
 
     const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
     if (!token) return json(401, { error: "Sua sessão expirou. Saia e entre novamente no Arthur." });
