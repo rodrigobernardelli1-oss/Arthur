@@ -316,19 +316,34 @@ export async function POST(request) {
 
     async function askGeminiDirect() {
       const functionDeclarations = [declaration, ...writeDeclarations].map(({ type, name, description, parameters }) => ({ name, description, parameters: geminiSchema(parameters) }));
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`, {
-        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": googleKey },
-        signal: AbortSignal.timeout(18000),
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemInstruction }] }, contents: googleContents,
-          tools: [{ functionDeclarations }], generationConfig: { temperature: 0.2, maxOutputTokens: 1400 }
-        })
-      });
-      const raw = await response.text();
-      let result;
-      try { result = raw ? JSON.parse(raw) : {}; } catch { throw new Error(`Gemini respondeu HTTP ${response.status} com conteúdo inválido.`); }
-      if (!response.ok) throw new Error(result.error?.message || `Gemini respondeu HTTP ${response.status}.`);
-      return result.candidates?.[0]?.content;
+      const fallbackModel = geminiModel === "gemini-3.1-flash-lite" ? "gemini-3.8-flash" : "gemini-3.1-flash-lite";
+      const models = [...new Set([geminiModel, fallbackModel])];
+      let lastError;
+      for (const selectedModel of models) {
+        let response;
+        try {
+          response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(selectedModel)}:generateContent`, {
+            method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": googleKey },
+            signal: AbortSignal.timeout(10000),
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemInstruction }] }, contents: googleContents,
+              tools: [{ functionDeclarations }], generationConfig: { temperature: 0.2, maxOutputTokens: 1400 }
+            })
+          });
+        } catch (error) {
+          lastError = error;
+          if (selectedModel !== models[models.length - 1] && (error?.name === "TimeoutError" || error?.name === "AbortError")) continue;
+          throw error;
+        }
+        const raw = await response.text();
+        let result;
+        try { result = raw ? JSON.parse(raw) : {}; } catch { throw new Error(`Gemini respondeu HTTP ${response.status} com conteúdo inválido.`); }
+        if (response.ok) return result.candidates?.[0]?.content;
+        const transient = [408, 429, 500, 502, 503, 504].includes(response.status) || ["UNAVAILABLE", "RESOURCE_EXHAUSTED", "INTERNAL"].includes(result.error?.status);
+        lastError = new Error(result.error?.message || `Gemini respondeu HTTP ${response.status}.`);
+        if (!transient || selectedModel === models[models.length - 1]) throw lastError;
+      }
+      throw lastError || new Error("Os modelos Gemini estão temporariamente indisponíveis.");
     }
 
     for (let round = 0; round < 3; round++) {
