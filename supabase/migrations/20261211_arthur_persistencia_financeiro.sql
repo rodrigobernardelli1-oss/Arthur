@@ -54,6 +54,16 @@ create table if not exists public.arthur_memorias (
 );
 
 -- Histórico por usuário: mantém as conversas do agente após sair/atualizar.
+create table if not exists public.arthur_conversas (
+  id uuid primary key default gen_random_uuid(),
+  usuario_id uuid not null references auth.users(id) on delete cascade default auth.uid(),
+  titulo text not null default 'Nova conversa',
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now()
+);
+create index if not exists idx_arthur_conversas_usuario_data
+  on public.arthur_conversas (usuario_id, atualizado_em desc);
+
 create table if not exists public.arthur_mensagens (
   id bigint generated always as identity primary key,
   conversa_id uuid not null,
@@ -67,6 +77,15 @@ create table if not exists public.arthur_mensagens (
 );
 create index if not exists idx_arthur_mensagens_conversa
   on public.arthur_mensagens (usuario_id, conversa_id, criado_em);
+
+-- Mantém acessíveis conversas que já foram salvas antes da lista de chats.
+insert into public.arthur_conversas (id, usuario_id, titulo, criado_em, atualizado_em)
+select distinct on (conversa_id, usuario_id)
+  conversa_id, usuario_id, left(conteudo, 72), criado_em, criado_em
+from public.arthur_mensagens
+where papel = 'user'
+order by conversa_id, usuario_id, criado_em asc
+on conflict (id) do nothing;
 
 create table if not exists public.arthur_auditoria (
   id bigint generated always as identity primary key,
@@ -88,11 +107,13 @@ alter table public.financeiro_lancamentos enable row level security;
 alter table public.arthur_memorias enable row level security;
 alter table public.arthur_auditoria enable row level security;
 alter table public.arthur_mensagens enable row level security;
+alter table public.arthur_conversas enable row level security;
 
 grant select, insert, update on public.financeiro_lancamentos to authenticated;
 grant select, insert, update on public.arthur_memorias to authenticated;
 grant select on public.arthur_auditoria to authenticated;
 grant select, insert on public.arthur_mensagens to authenticated;
+grant select, insert, update on public.arthur_conversas to authenticated;
 grant usage, select on sequence
   public.financeiro_lancamentos_id_seq,
   public.arthur_memorias_id_seq,
@@ -116,6 +137,10 @@ begin
   end if;
   if not exists (select 1 from pg_policies where schemaname='public' and tablename='arthur_mensagens' and policyname='arthur_mensagens_proprias') then
     create policy arthur_mensagens_proprias on public.arthur_mensagens
+      for all to authenticated using (usuario_id = auth.uid()) with check (usuario_id = auth.uid());
+  end if;
+  if not exists (select 1 from pg_policies where schemaname='public' and tablename='arthur_conversas' and policyname='arthur_conversas_proprias') then
+    create policy arthur_conversas_proprias on public.arthur_conversas
       for all to authenticated using (usuario_id = auth.uid()) with check (usuario_id = auth.uid());
   end if;
 end $$;
