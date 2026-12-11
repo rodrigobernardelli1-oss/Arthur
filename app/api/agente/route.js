@@ -158,6 +158,17 @@ function migrationMissing(error) {
   return error?.code === "42P01" || error?.code === "PGRST205" || error?.code === "PGRST204";
 }
 
+function geminiSchema(schema) {
+  if (Array.isArray(schema)) return schema.map(geminiSchema);
+  if (!schema || typeof schema !== "object") return schema;
+  const out = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (["additionalProperties", "strict"].includes(key)) continue;
+    out[key] = key === "type" && typeof value === "string" ? value.toUpperCase() : geminiSchema(value);
+  }
+  return out;
+}
+
 function stableUuid(value) {
   const hex = createHash("sha256").update(String(value || "")).digest("hex").slice(0, 32);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -173,11 +184,12 @@ export async function POST(request) {
   try {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    // Em produção, a Vercel fornece VERCEL_OIDC_TOKEN para autenticar no Gateway.
-    // Fora da Vercel, use AI_GATEWAY_API_KEY. Não reutilize GEMINI_API_KEY aqui:
-    // uma chave Google enviada ao Gateway causa erro 401 e bloqueia o OIDC.
+    // Se houver chave direta do Google, use a Gemini API sem passar pelo AI Gateway.
+    // Isso evita exigir cartão para os créditos de teste do Gateway.
+    const googleKey = process.env.GOOGLE_GEMINI_API_KEY || (process.env.GEMINI_API_KEY?.startsWith("AIza") ? process.env.GEMINI_API_KEY : null);
     const gatewayKey = process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN;
-    if (!supabaseUrl || !anonKey || !gatewayKey) return json(500, { error: "Configure as variáveis do Supabase e habilite AI Gateway/OIDC na Vercel ou defina AI_GATEWAY_API_KEY." });
+    const useGeminiDirect = Boolean(googleKey);
+    if (!supabaseUrl || !anonKey || (!googleKey && !gatewayKey)) return json(500, { error: "Configure o Supabase e uma chave de IA: GOOGLE_GEMINI_API_KEY para Gemini direto ou AI_GATEWAY_API_KEY para Vercel AI Gateway." });
 
     const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
     if (!token) return json(401, { error: "Sua sessão expirou. Saia e entre novamente no Arthur." });
@@ -198,8 +210,9 @@ export async function POST(request) {
     }
     const conversationId = typeof body.conversationId === "string" && /^[0-9a-f-]{36}$/i.test(body.conversationId) ? body.conversationId : null;
 
-    const requestedModel = process.env.GEMINI_MODEL || "google/gemini-3.8-flash";
-    const model = requestedModel.includes("/") ? requestedModel : `google/${requestedModel}`;
+    const requestedModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+    const geminiModel = requestedModel.split("/").pop();
+    const gatewayModel = requestedModel.includes("/") ? requestedModel : `google/${requestedModel}`;
     const declaration = {
       type: "function",
       name: "consultar_dados",
@@ -272,6 +285,10 @@ export async function POST(request) {
       userContent.push({ type: "input_file", filename: attachment.filename || "anexo.pdf", file_data: `data:application/pdf;base64,${attachment.data}` });
     }
     const input = [...history, { role: "user", content: userContent }];
+    const googleContents = [...history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }))];
+    const googleUserParts = [{ text: message }];
+    if (attachment) googleUserParts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
+    googleContents.push({ role: "user", parts: googleUserParts });
 
     async function saveTurn(answer) {
       if (!conversationId) return false;
@@ -288,7 +305,7 @@ export async function POST(request) {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${gatewayKey}` },
         signal: AbortSignal.timeout(18000),
-        body: JSON.stringify({ model, instructions: systemInstruction, input, tools: [declaration, ...writeDeclarations], tool_choice: "auto", max_output_tokens: 1400, store: false })
+        body: JSON.stringify({ model: gatewayModel, instructions: systemInstruction, input, tools: [declaration, ...writeDeclarations], tool_choice: "auto", max_output_tokens: 1400, store: false })
       });
       const raw = await response.text();
       let result;
@@ -297,16 +314,54 @@ export async function POST(request) {
       return result;
     }
 
+    async function askGeminiDirect() {
+      const functionDeclarations = [declaration, ...writeDeclarations].map(({ type, name, description, parameters }) => ({ name, description, parameters: geminiSchema(parameters) }));
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": googleKey },
+        signal: AbortSignal.timeout(18000),
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] }, contents: googleContents,
+          tools: [{ functionDeclarations }], generationConfig: { temperature: 0.2, maxOutputTokens: 1400 }
+        })
+      });
+      const raw = await response.text();
+      let result;
+      try { result = raw ? JSON.parse(raw) : {}; } catch { throw new Error(`Gemini respondeu HTTP ${response.status} com conteúdo inválido.`); }
+      if (!response.ok) throw new Error(result.error?.message || `Gemini respondeu HTTP ${response.status}.`);
+      return result.candidates?.[0]?.content;
+    }
+
     for (let round = 0; round < 3; round++) {
-      const result = await askGateway();
-      const output = Array.isArray(result.output) ? result.output : [];
-      const calls = output.filter((item) => item.type === "function_call");
+      let output = [];
+      let calls = [];
+      let googleModelContent = null;
+      let googleParts = [];
+      let googleFunctionResponses = [];
+      if (useGeminiDirect) {
+        googleModelContent = await askGeminiDirect();
+        googleParts = googleModelContent?.parts || [];
+        calls = googleParts.filter((item) => item.functionCall).map((item, index) => ({
+          name: item.functionCall.name,
+          arguments: JSON.stringify(item.functionCall.args || {}),
+          call_id: item.functionCall.id || `${requestId}-${round}-${index}`
+        }));
+      } else {
+        const result = await askGateway();
+        output = Array.isArray(result.output) ? result.output : [];
+        calls = output.filter((item) => item.type === "function_call");
+        if (!calls.length) {
+          const answer = result.output_text || "Não recebi uma resposta.";
+          const historySaved = await saveTurn(answer);
+          return json(200, { answer, historySaved });
+        }
+      }
       if (!calls.length) {
-        const answer = result.output_text || "Não recebi uma resposta.";
+        const answer = googleParts.map((item) => item.text || "").filter(Boolean).join("\n").trim() || "Não recebi uma resposta.";
         const historySaved = await saveTurn(answer);
         return json(200, { answer, historySaved });
       }
-      input.push(...output);
+      if (useGeminiDirect) googleContents.push(googleModelContent);
+      else input.push(...output);
       for (const call of calls) {
         let args = {};
         try { args = JSON.parse(call.arguments || "{}"); } catch {}
@@ -388,8 +443,10 @@ export async function POST(request) {
         } else {
           toolResult = { error: "Ferramenta não disponível." };
         }
-        input.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(toolResult) });
+        if (useGeminiDirect) googleFunctionResponses.push({ functionResponse: { name: call.name, response: toolResult } });
+        else input.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(toolResult) });
       }
+      if (useGeminiDirect) googleContents.push({ role: "user", parts: googleFunctionResponses });
     }
     return json(200, { answer: "Consultei as fontes disponíveis, mas não consegui fechar a resposta. Tente especificar o cliente, OS ou período." });
   } catch (error) {
