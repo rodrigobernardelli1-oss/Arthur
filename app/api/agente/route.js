@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
-export const maxDuration = 10;
+export const maxDuration = 60;
 
 // Só estas fontes visíveis no sistema são consultadas pelo agente. A consulta
 // usa o token do usuário conectado, portanto as políticas RLS continuam ativas.
