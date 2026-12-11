@@ -184,6 +184,9 @@ function todaySaoPaulo() {
 }
 
 async function handleAgent(request, onProgress = () => {}) {
+  // Deixe quase toda a janela da Vercel disponível para o modelo; mantenha
+  // alguns segundos para salvar a resposta antes do teto da função.
+  const requestDeadline = Date.now() + 285000;
   try {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -320,7 +323,7 @@ async function handleAgent(request, onProgress = () => {}) {
       const response = await fetch("https://ai-gateway.vercel.sh/v1/responses", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${gatewayKey}` },
-        signal: AbortSignal.timeout(75000),
+        signal: AbortSignal.timeout(Math.max(1000, requestDeadline - Date.now() - 10000)),
         body: JSON.stringify({ model: gatewayModel, instructions: systemInstruction, input, tools: [declaration, ...writeDeclarations], tool_choice: "auto", max_output_tokens: 1400, store: false })
       });
       const raw = await response.text();
@@ -341,7 +344,7 @@ async function handleAgent(request, onProgress = () => {}) {
         try {
           response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(selectedModel)}:generateContent`, {
             method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": googleKey },
-            signal: AbortSignal.timeout(75000),
+            signal: AbortSignal.timeout(Math.max(1000, requestDeadline - Date.now() - 10000)),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemInstruction }] }, contents: googleContents,
               tools: [{ functionDeclarations }], generationConfig: { temperature: 0.2, maxOutputTokens: 1400 }
@@ -349,7 +352,7 @@ async function handleAgent(request, onProgress = () => {}) {
           });
         } catch (error) {
           lastError = error;
-          if (selectedModel !== models[models.length - 1] && (error?.name === "TimeoutError" || error?.name === "AbortError")) continue;
+          if (selectedModel !== models[models.length - 1] && requestDeadline - Date.now() > 20000 && (error?.name === "TimeoutError" || error?.name === "AbortError")) continue;
           throw error;
         }
         const raw = await response.text();
