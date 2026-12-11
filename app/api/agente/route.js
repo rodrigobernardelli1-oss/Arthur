@@ -189,7 +189,9 @@ async function handleAgent(request, onProgress = () => {}) {
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     // Se houver chave direta do Google, use a Gemini API sem passar pelo AI Gateway.
     // Isso evita exigir cartão para os créditos de teste do Gateway.
-    const googleKey = process.env.GOOGLE_GEMINI_API_KEY || (process.env.GEMINI_API_KEY?.startsWith("AIza") ? process.env.GEMINI_API_KEY : null);
+    // O Google AI Studio também emite chaves novas com prefixo AQ.; não validar
+    // pelo prefixo, pois ambos os formatos usam o header x-goog-api-key.
+    const googleKey = process.env.GOOGLE_GEMINI_API_KEY || process.env.GEMINI_API_KEY || null;
     const gatewayKey = process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN;
     const useGeminiDirect = Boolean(googleKey);
     if (!supabaseUrl || !anonKey || (!googleKey && !gatewayKey)) return json(500, { error: "Configure o Supabase e uma chave de IA: GOOGLE_GEMINI_API_KEY para Gemini direto ou AI_GATEWAY_API_KEY para Vercel AI Gateway." });
