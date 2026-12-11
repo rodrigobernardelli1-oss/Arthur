@@ -5,6 +5,8 @@ import Shell from "../../components/Shell";
 import { supabase } from "../../lib/supabase";
 
 const INITIAL = { role: "assistant", content: "Olá! Sou o Agente Arthur. Pergunte sobre os dados disponíveis do sistema ou anexe uma imagem/PDF para eu analisar." };
+const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes"];
+const ALL_FOLDERS = "Todas as pastas";
 const newId = () => window.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
 
 function instantReply(message, hasFile) {
@@ -35,6 +37,9 @@ export default function Agente() {
   const [error, setError] = useState("");
   const [historyWarning, setHistoryWarning] = useState("");
   const [conversationId, setConversationId] = useState("");
+  const [selectedFolder, setSelectedFolder] = useState(FOLDERS[0]);
+  const [editingId, setEditingId] = useState("");
+  const [editingTitle, setEditingTitle] = useState("");
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
 
@@ -49,7 +54,7 @@ export default function Agente() {
 
   const refreshConversations = useCallback(async (preferredId) => {
     const { data, error: listError } = await supabase.from("arthur_conversas")
-      .select("id,titulo,criado_em,atualizado_em").order("atualizado_em", { ascending: false }).limit(100);
+      .select("id,titulo,pasta,criado_em,atualizado_em").order("atualizado_em", { ascending: false }).limit(1000);
     if (listError) throw listError;
     const list = data || [];
     setConversations(list);
@@ -57,12 +62,13 @@ export default function Agente() {
     if (!list.some((item) => item.id === selectedId)) selectedId = list[0]?.id || "";
     if (!selectedId) {
       selectedId = newId();
-      const { error: createError } = await supabase.from("arthur_conversas").insert({ id: selectedId, titulo: "Nova conversa" });
+      const { error: createError } = await supabase.from("arthur_conversas").insert({ id: selectedId, titulo: "Nova conversa", pasta: FOLDERS[0] });
       if (createError) throw createError;
-      const created = { id: selectedId, titulo: "Nova conversa", criado_em: new Date().toISOString(), atualizado_em: new Date().toISOString() };
+      const created = { id: selectedId, titulo: "Nova conversa", pasta: FOLDERS[0], criado_em: new Date().toISOString(), atualizado_em: new Date().toISOString() };
       setConversations((old) => [created, ...old]);
     }
     setConversationId(selectedId);
+    setSelectedFolder(list.find((item) => item.id === selectedId)?.pasta || FOLDERS[0]);
     window.localStorage.setItem("arthur-conversa-id", selectedId);
     await loadConversationMessages(selectedId);
   }, [loadConversationMessages]);
@@ -82,17 +88,18 @@ export default function Agente() {
     return () => { active = false; };
   }, [refreshConversations]);
 
-  async function createConversation() {
+  async function createConversation(folderName = selectedFolder === ALL_FOLDERS ? FOLDERS[0] : selectedFolder) {
     if (busy || switching) return;
     setError(""); setHistoryWarning("");
     const id = newId();
     const createdAt = new Date().toISOString();
-    const { error: createError } = await supabase.from("arthur_conversas").insert({ id, titulo: "Nova conversa" });
+    const { error: createError } = await supabase.from("arthur_conversas").insert({ id, titulo: "Nova conversa", pasta: folderName });
     if (createError) {
       setHistoryWarning("Não foi possível criar o chat no Supabase. Execute a migração atual do Arthur e tente novamente.");
       return;
     }
-    setConversations((old) => [{ id, titulo: "Nova conversa", criado_em: createdAt, atualizado_em: createdAt }, ...old]);
+    setConversations((old) => [{ id, titulo: "Nova conversa", pasta: folderName, criado_em: createdAt, atualizado_em: createdAt }, ...old]);
+    setSelectedFolder(folderName);
     setConversationId(id); window.localStorage.setItem("arthur-conversa-id", id);
     setMessages([INITIAL]); setText(""); setFile(null);
     if (fileRef.current) fileRef.current.value = "";
@@ -104,9 +111,30 @@ export default function Agente() {
     try {
       await loadConversationMessages(id);
       setConversationId(id); window.localStorage.setItem("arthur-conversa-id", id);
+      setSelectedFolder(conversations.find((item) => item.id === id)?.pasta || FOLDERS[0]);
       setText(""); setFile(null); if (fileRef.current) fileRef.current.value = "";
     } catch (e) { setError(`Não consegui abrir esse chat: ${e.message}`); }
     finally { setSwitching(false); }
+  }
+
+  async function chooseFolder(folderName) {
+    setSelectedFolder(folderName);
+    if (folderName === ALL_FOLDERS) return;
+    const latest = conversations.find((item) => (item.pasta || FOLDERS[0]) === folderName);
+    if (latest) await openConversation(latest.id);
+    else await createConversation(folderName);
+  }
+
+  async function saveConversationTitle(id) {
+    const title = editingTitle.trim().slice(0, 100);
+    if (!title) { setEditingId(""); return; }
+    const { data, error: renameError } = await supabase.from("arthur_conversas").update({ titulo: title, atualizado_em: new Date().toISOString() }).eq("id", id).select("id").maybeSingle();
+    if (renameError || !data) {
+      setHistoryWarning("Não consegui salvar o nome do chat. Confira se a migração de conversas foi executada no Supabase.");
+      return;
+    }
+    setConversations((old) => old.map((item) => item.id === id ? { ...item, titulo: title } : item));
+    setEditingId(""); setEditingTitle("");
   }
 
   async function selectFile(event) {
@@ -131,10 +159,11 @@ export default function Agente() {
     if (!conversationId) return;
     const current = conversations.find((item) => item.id === conversationId);
     const title = !current || current.titulo === "Nova conversa" ? userMessage.content.slice(0, 72) : current.titulo;
+    const folderName = current?.pasta || (selectedFolder === ALL_FOLDERS ? FOLDERS[0] : selectedFolder);
     const requestId = newId();
     const now = new Date().toISOString();
     const [conv, saved] = await Promise.all([
-      supabase.from("arthur_conversas").upsert({ id: conversationId, titulo: title, atualizado_em: now }, { onConflict: "id" }),
+      supabase.from("arthur_conversas").upsert({ id: conversationId, titulo: title, pasta: folderName, atualizado_em: now }, { onConflict: "id" }),
       supabase.from("arthur_mensagens").upsert([
         { conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: userMessage.content },
         { conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: assistantMessage.content }
@@ -184,14 +213,16 @@ export default function Agente() {
       return;
     }
     setBusy(true); setProgress(file ? "Preparando o arquivo para análise…" : "Entendendo sua solicitação…"); setError("");
-    const previous = messages.slice(-8).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo anexado: ${m.fileName}]` : m.content }));
+    const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo anexado: ${m.fileName}]` : m.content }));
     setMessages((old) => [...old, userMessage]); setText("");
     const upload = file; setFile(null); if (fileRef.current) fileRef.current.value = "";
     const requestId = newId();
     let conversationTitle = "";
+    let folderName = "";
     try {
       const current = conversations.find((item) => item.id === conversationId);
       conversationTitle = !current || current.titulo === "Nova conversa" ? prompt.slice(0, 72) : current.titulo;
+      folderName = current?.pasta || (selectedFolder === ALL_FOLDERS ? FOLDERS[0] : selectedFolder);
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
       if (sessionError || !token) throw new Error("Sua sessão expirou. Entre novamente no Arthur.");
@@ -200,7 +231,7 @@ export default function Agente() {
         anexo: upload ? { filename: upload.name, mimeType: upload.mimeType } : null
       }, { onConflict: "request_id,papel", ignoreDuplicates: true });
       const savedConversation = await supabase.from("arthur_conversas").upsert({
-        id: conversationId, titulo: conversationTitle, atualizado_em: new Date().toISOString()
+        id: conversationId, titulo: conversationTitle, pasta: folderName, atualizado_em: new Date().toISOString()
       }, { onConflict: "id" });
       if (savedUserTurn.error || savedConversation.error) {
         setHistoryWarning("Sua mensagem está sendo consultada, mas ainda não consegui salvá-la no histórico. Confira a migração do Supabase.");
@@ -210,14 +241,17 @@ export default function Agente() {
       const response = await fetch("/api/agente", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "text/event-stream", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ requestId, conversationId, conversationTitle, message: prompt, history: previous, attachment: upload ? { filename: upload.name, mimeType: upload.mimeType, data: upload.data } : null })
+        signal: AbortSignal.timeout(125000),
+        body: JSON.stringify({ requestId, conversationId, conversationTitle, folder: folderName, message: prompt, history: previous, attachment: upload ? { filename: upload.name, mimeType: upload.mimeType, data: upload.data } : null })
       });
       const result = await readAgentStream(response);
       setMessages((old) => [...old, { role: "assistant", content: result.answer || "Não recebi uma resposta." }]);
       if (result.historySaved === false) setHistoryWarning("A resposta chegou, mas o histórico não foi salvo. Confira se a migração do Supabase foi executada.");
       setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item).sort((a, b) => b.atualizado_em.localeCompare(a.atualizado_em)));
     } catch (e) {
-      const failureMessage = `Não consegui concluir: ${e.message}`;
+      const failureMessage = e.name === "TimeoutError" || e.name === "AbortError"
+        ? "A consulta excedeu o tempo de resposta e foi encerrada. Sua mensagem ficou salva; tente novamente em instantes."
+        : `Não consegui concluir: ${e.message}`;
       setMessages((old) => [...old, { role: "assistant", content: failureMessage }]);
       if (conversationId && requestId) {
         const saved = await supabase.from("arthur_mensagens").upsert({ conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: failureMessage }, { onConflict: "request_id,papel", ignoreDuplicates: true });
@@ -226,15 +260,32 @@ export default function Agente() {
     } finally { setBusy(false); setProgress(""); }
   }
 
+  const visibleConversations = selectedFolder === ALL_FOLDERS
+    ? conversations
+    : conversations.filter((item) => (item.pasta || FOLDERS[0]) === selectedFolder);
+
   return (
-    <Shell titulo="Agente Arthur" sub="Converse sobre os dados da Mega Sul, mantenha vários chats e envie imagens ou PDFs para análise.">
+    <Shell titulo="Agente Arthur" sub="Abra uma pasta do módulo, crie chats separados e mantenha o histórico salvo.">
       <div className="agent-layout">
         <aside className="chat-sidebar">
           <button type="button" className="new-chat" onClick={createConversation} disabled={busy || switching}>＋ Nova conversa</button>
+          <div className="chat-list-label">Pastas</div>
+          <div className="folder-list">
+            <button type="button" className={`folder-item ${selectedFolder === ALL_FOLDERS ? "active" : ""}`} onClick={() => chooseFolder(ALL_FOLDERS)} disabled={busy || switching}>Todas as pastas</button>
+            {FOLDERS.map((folderName) => <button key={folderName} type="button" className={`folder-item ${selectedFolder === folderName ? "active" : ""}`} onClick={() => chooseFolder(folderName)} disabled={busy || switching}>{folderName}</button>)}
+          </div>
           <div className="chat-list-label">Seus chats</div>
           <div className="chat-list">
-            {conversations.map((item) => <button key={item.id} type="button" title={item.titulo} onClick={() => openConversation(item.id)} className={`chat-item ${item.id === conversationId ? "active" : ""}`} disabled={busy || switching}>{item.titulo || "Nova conversa"}</button>)}
-            {!conversations.length && <div className="empty-chats">Os chats salvos aparecerão aqui.</div>}
+            {visibleConversations.map((item) => <div key={item.id} className={`chat-row ${item.id === conversationId ? "active" : ""}`}>
+              {editingId === item.id ? <div className="rename-row">
+                <input aria-label="Nome do chat" autoFocus value={editingTitle} maxLength={100} onChange={(event) => setEditingTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveConversationTitle(item.id); if (event.key === "Escape") setEditingId(""); }} />
+                <button type="button" title="Salvar nome" onClick={() => saveConversationTitle(item.id)}>✓</button>
+              </div> : <>
+                <button type="button" title={item.titulo} onClick={() => openConversation(item.id)} className="chat-item" disabled={busy || switching}>{item.titulo || "Nova conversa"}</button>
+                <button type="button" className="edit-chat" title="Editar nome do chat" aria-label={`Editar nome: ${item.titulo || "Nova conversa"}`} onClick={() => { setEditingId(item.id); setEditingTitle(item.titulo || ""); }} disabled={busy || switching}>✏️</button>
+              </>}
+            </div>)}
+            {!visibleConversations.length && <div className="empty-chats">Nenhum chat nesta pasta. Crie uma conversa para começar.</div>}
           </div>
         </aside>
         <section className="chat-panel">
@@ -253,21 +304,30 @@ export default function Agente() {
               <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" onChange={selectFile} disabled={busy || switching} />
               <button type="button" className="send-button" onClick={send} disabled={busy || switching || (!text.trim() && !file)}>Enviar</button>
             </div>
-            <div className="footer-note">O Arthur mostra as etapas da consulta. A duração depende do provedor de IA e do limite do Vercel. Imagens e PDFs até 3 MB.</div>
+            <div className="footer-note">O Arthur mostra as etapas e encerra a consulta com uma resposta ou um erro claro. Imagens e PDFs até 3 MB.</div>
           </div>
         </section>
       </div>
       <style jsx>{`
-        .agent-layout{height:calc(100vh - 150px);min-height:480px;display:grid;grid-template-columns:230px minmax(0,1fr);gap:12px;color:#e6edf3}
+        .agent-layout{height:calc(100vh - 150px);min-height:480px;display:grid;grid-template-columns:280px minmax(0,1fr);gap:12px;color:#e6edf3}
         .chat-sidebar,.chat-panel{min-height:0;border:1px solid #243247;border-radius:10px;background:#111a27;overflow:hidden}
         .chat-sidebar{display:flex;flex-direction:column;padding:10px}
         .new-chat{width:100%;text-align:left;background:#1b2a3d;color:#e6edf3;border:1px solid #33445c;border-radius:8px;padding:10px;cursor:pointer;font:inherit}
-        .new-chat:hover,.chat-item:hover{background:#203249}
+        .new-chat:hover,.chat-item:hover,.folder-item:hover{background:#203249}
         .chat-list-label{margin:16px 8px 7px;color:#8ea2bb;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+        .folder-list{overflow-y:auto;max-height:42%;display:flex;flex-direction:column;gap:3px}
+        .folder-item{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;border-radius:7px;background:transparent;color:#c9d4e2;padding:8px;cursor:pointer;font:inherit;font-size:13px}
+        .folder-item.active{background:#25364b;color:#fff}
+        .folder-item:disabled,.chat-item:disabled,.new-chat:disabled,.edit-chat:disabled{opacity:.6;cursor:wait}
         .chat-list{overflow-y:auto;display:flex;flex-direction:column;gap:4px}
-        .chat-item{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;border-radius:7px;background:transparent;color:#c9d4e2;padding:9px;cursor:pointer;font:inherit;font-size:13px}
-        .chat-item.active{background:#25364b;color:#fff}
-        .chat-item:disabled,.new-chat:disabled{opacity:.6;cursor:wait}
+        .chat-row{display:flex;align-items:center;gap:3px;border-radius:7px}
+        .chat-row.active{background:#25364b}
+        .chat-item{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;border-radius:7px;background:transparent;color:#c9d4e2;padding:9px;cursor:pointer;font:inherit;font-size:13px}
+        .chat-row.active .chat-item{color:#fff}
+        .edit-chat,.rename-row button{border:0;border-radius:6px;background:transparent;color:#c9d4e2;padding:6px;cursor:pointer}
+        .edit-chat:hover,.rename-row button:hover{background:#31445d}
+        .rename-row{display:flex;width:100%;gap:4px;padding:3px}
+        .rename-row input{min-width:0;flex:1;background:#0f1722;color:#e6edf3;border:1px solid #33445c;border-radius:5px;padding:6px;font:inherit;font-size:12px}
         .empty-chats{padding:8px;color:#8295ab;font-size:12px}
         .chat-panel{display:flex;flex-direction:column}
         .history-warning{padding:9px 12px;background:#382f18;color:#f3d98d;border-bottom:1px solid #544725;font-size:12px}
@@ -290,7 +350,7 @@ export default function Agente() {
         .attached-file button{margin-left:8px}
         .footer-note{color:#8295ab;font-size:12px;margin-top:7px}
         .error-text{color:#ff9b9b;margin-top:7px;font-size:13px}
-        @media(max-width:760px){.agent-layout{grid-template-columns:1fr;grid-template-rows:130px minmax(340px,1fr);height:calc(100vh - 135px)}.chat-sidebar{padding:8px}.chat-list{flex-direction:row;overflow-x:auto;overflow-y:hidden}.chat-item{min-width:150px;max-width:200px}.chat-list-label{margin:8px 4px 5px}.bubble{max-width:96%}.composer-actions input{max-width:68%}}
+        @media(max-width:760px){.agent-layout{grid-template-columns:1fr;grid-template-rows:220px minmax(340px,1fr);height:calc(100vh - 135px)}.chat-sidebar{padding:8px}.folder-list,.chat-list{flex-direction:row;overflow-x:auto;overflow-y:hidden;max-height:none}.folder-item{min-width:max-content}.chat-row{min-width:170px;max-width:240px}.chat-list-label{margin:8px 4px 5px}.bubble{max-width:96%}.composer-actions input{max-width:68%}}
       `}</style>
     </Shell>
   );
