@@ -58,11 +58,17 @@ create table if not exists public.arthur_conversas (
   id uuid primary key default gen_random_uuid(),
   usuario_id uuid not null references auth.users(id) on delete cascade default auth.uid(),
   titulo text not null default 'Nova conversa',
+  pasta text not null default '💲 Financeiro',
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
 );
+-- Adiciona a organização por pastas também em instalações já existentes.
+alter table public.arthur_conversas
+  add column if not exists pasta text not null default '💲 Financeiro';
 create index if not exists idx_arthur_conversas_usuario_data
   on public.arthur_conversas (usuario_id, atualizado_em desc);
+create index if not exists idx_arthur_conversas_usuario_pasta_data
+  on public.arthur_conversas (usuario_id, pasta, atualizado_em desc);
 
 create table if not exists public.arthur_mensagens (
   id bigint generated always as identity primary key,
