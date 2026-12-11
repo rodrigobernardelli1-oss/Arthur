@@ -94,3 +94,104 @@ async function querySource(supabase, args) {
     result.sum_field = field;
     result.sum = rows.reduce((sum, row) => sum + (Number(row[field]) || 0), 0);
   }
+  result.rows = operation === "sum" || operation === "count" ? rows.slice(0, 30) : rows;
+  return result;
+}
+
+function todaySaoPaulo() {
+  const p = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const get = (type) => p.find((x) => x.type === type)?.value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+export async function POST(request) {
+  try {
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const geminiKey = process.env.GEMINI_API_KEY;
+    if (!supabaseUrl || !anonKey || !geminiKey) return json(500, { error: "Falta configurar NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY ou GEMINI_API_KEY na Vercel." });
+
+    const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+    if (!token) return json(401, { error: "Sua sessão expirou. Saia e entre novamente no Arthur." });
+
+    const supabase = createClient(supabaseUrl, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${token}` } }
+    });
+    const { data: authData, error: authError } = await supabase.auth.getUser(token);
+    if (authError || !authData?.user) return json(401, { error: "Sessão inválida ou expirada. Entre novamente no Arthur." });
+
+    const body = await request.json();
+    const message = typeof body.message === "string" ? body.message.trim() : "";
+    if (!message || message.length > 5000) return json(400, { error: "Escreva uma mensagem de até 5.000 caracteres." });
+    const attachment = body.attachment || null;
+    if (attachment && (!["image/png", "image/jpeg", "image/webp", "application/pdf"].includes(attachment.mimeType) || typeof attachment.data !== "string" || attachment.data.length > 4_000_000)) {
+      return json(400, { error: "Anexe uma imagem PNG/JPEG/WebP ou PDF de até 3 MB." });
+    }
+
+    const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+    const declaration = {
+      name: "consultar_dados",
+      description: "Consulta somente leitura as fontes de dados liberadas do Arthur. Use para responder perguntas sobre contas a receber, ordens de produção e compras de cordões. Para total numérico use operation=sum e field. Para histórico de contas a receber, informe snapshot_date apenas se o usuário pedir uma data-base específica; caso contrário usa a fotografia mais recente.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          source: { type: "STRING", enum: Object.keys(SOURCES), description: "Fonte de dados a consultar." },
+          query: { type: "STRING", description: "Nome de cliente, documento, OS, descrição, material, status ou outro termo. Omita para listar todos os registros do período." },
+          date_from: { type: "STRING", description: "Data inicial inclusiva YYYY-MM-DD, se a pergunta pedir um período." },
+          date_to: { type: "STRING", description: "Data final inclusiva YYYY-MM-DD, se a pergunta pedir um período." },
+          snapshot_date: { type: "STRING", description: "Data-base DD/MM/YYYY somente para pedir uma fotografia histórica específica." },
+          operation: { type: "STRING", enum: ["list", "count", "sum"], description: "Retornar registros, contar registros ou somar um campo numérico." },
+          field: { type: "STRING", description: "Campo numérico autorizado a somar, quando operation=sum." },
+          limit: { type: "INTEGER", description: "Quantidade máxima de registros; até 1.000." }
+        },
+        required: ["source"]
+      }
+    };
+    const history = Array.isArray(body.history) ? body.history.slice(-8).filter((m) => ["user", "model"].includes(m.role) && typeof m.content === "string").map((m) => ({ role: m.role, parts: [{ text: m.content.slice(0, 3000) }] })) : [];
+    const parts = [{ text: message }];
+    if (attachment) parts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
+    const contents = [...history, { role: "user", parts }];
+    const systemInstruction = `${SYSTEM}\nData de hoje em São Paulo: ${todaySaoPaulo()}. Ao receber hoje/amanhã/esta semana, converta para datas ISO antes da consulta. Se os dados retornados tiverem data-base antiga, diga claramente que não confirmam o saldo de hoje.`;
+
+    async function askGemini() {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] }, contents,
+          tools: [{ functionDeclarations: [declaration] }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 1400 }
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error?.message || "O serviço Gemini não conseguiu responder.");
+      return result.candidates?.[0]?.content;
+    }
+
+    for (let round = 0; round < 4; round++) {
+      const modelContent = await askGemini();
+      if (!modelContent?.parts?.length) throw new Error("A IA não retornou uma resposta.");
+      contents.push(modelContent);
+      const calls = modelContent.parts.filter((part) => part.functionCall);
+      if (!calls.length) {
+        const answer = modelContent.parts.map((part) => part.text || "").filter(Boolean).join("\n").trim();
+        return json(200, { answer });
+      }
+      const responses = [];
+      for (const call of calls) {
+        if (call.functionCall.name !== "consultar_dados") {
+          responses.push({ functionResponse: { name: call.functionCall.name, response: { error: "Ferramenta não disponível." } } });
+          continue;
+        }
+        const result = await querySource(supabase, call.functionCall.args || {});
+        responses.push({ functionResponse: { name: "consultar_dados", response: result } });
+      }
+      contents.push({ role: "user", parts: responses });
+    }
+    return json(200, { answer: "Fiz as consultas disponíveis, mas não consegui fechar uma resposta. Tente especificar o cliente, OS ou período." });
+  } catch (error) {
+    console.error("Agente Arthur:", error?.message || error);
+    return json(500, { error: "Não consegui concluir agora. Confira a configuração da IA e tente novamente." });
+  }
+}
