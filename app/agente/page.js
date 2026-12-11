@@ -52,7 +52,13 @@ export default function Agente() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ message: prompt, history: previous, attachment: upload ? { mimeType: upload.mimeType, data: upload.data } : null })
       });
-      const result = await response.json();
+      const raw = await response.text();
+      let result;
+      try { result = raw ? JSON.parse(raw) : {}; }
+      catch {
+        if (!response.ok) throw new Error(`O servidor retornou HTTP ${response.status} antes de responder. Confira os Logs da Vercel.`);
+        throw new Error("O servidor retornou uma resposta inválida. Confira os Logs da Vercel.");
+      }
       if (!response.ok) throw new Error(result.error || "Falha ao consultar o agente.");
       setMessages((old) => [...old, { role: "assistant", content: result.answer || "Não recebi uma resposta." }]);
     } catch (e) {
