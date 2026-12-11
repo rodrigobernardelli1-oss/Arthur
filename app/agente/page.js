@@ -22,10 +22,27 @@ export default function Agente() {
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [conversationId, setConversationId] = useState("");
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
 
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [messages, busy]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        let id = window.localStorage.getItem("arthur-conversa-id");
+        if (!id) { id = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`; window.localStorage.setItem("arthur-conversa-id", id); }
+        if (!active) return;
+        setConversationId(id);
+        const { data, error: loadError } = await supabase.from("arthur_mensagens").select("papel,conteudo,anexo,criado_em").eq("conversa_id", id).order("criado_em", { ascending: true }).limit(200);
+        if (!active || loadError || !data?.length) return;
+        setMessages(data.map((row) => ({ role: row.papel, content: row.conteudo, fileName: row.anexo?.filename || null })));
+      } catch { /* A conversa continua disponível durante esta sessão. */ }
+    })();
+    return () => { active = false; };
+  }, []);
 
   async function selectFile(event) {
     const selected = event.target.files?.[0];
@@ -60,13 +77,14 @@ export default function Agente() {
     setMessages((old) => [...old, userMessage]); setText("");
     const upload = file; setFile(null); if (fileRef.current) fileRef.current.value = "";
     try {
+      const requestId = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
       if (sessionError || !token) throw new Error("Sua sessão expirou. Entre novamente no Arthur.");
       const response = await fetch("/api/agente", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ message: prompt, history: previous, attachment: upload ? { mimeType: upload.mimeType, data: upload.data } : null })
+        body: JSON.stringify({ requestId, conversationId, message: prompt, history: previous, attachment: upload ? { filename: upload.name, mimeType: upload.mimeType, data: upload.data } : null })
       });
       const raw = await response.text();
       let result;
@@ -83,7 +101,7 @@ export default function Agente() {
   }
 
   return (
-    <Shell titulo="Agente Arthur" sub="Converse sobre os dados disponíveis no sistema e envie imagens ou PDFs para análise.">
+    <Shell titulo="Agente Arthur" sub="Converse sobre os dados da Mega Sul, registre informações com sua autorização e envie imagens ou PDFs para análise.">
       <section style={{ height: "calc(100vh - 150px)", minHeight: 420, display: "flex", flexDirection: "column", border: "1px solid #243247", borderRadius: 10, overflow: "hidden", background: "#111a27" }}>
         <div ref={scrollRef} aria-live="polite" style={{ flex: 1, overflowY: "auto", padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
           {messages.map((message, index) => (
@@ -101,7 +119,7 @@ export default function Agente() {
             <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" onChange={selectFile} disabled={busy} style={{ maxWidth: "70%" }} />
             <button type="button" onClick={send} disabled={busy || (!text.trim() && !file)} style={{ marginLeft: "auto", background: "#2f6fed", color: "white", border: 0, borderRadius: 7, padding: "9px 16px", cursor: "pointer" }}>Enviar</button>
           </div>
-          <div style={{ color: "#8295ab", fontSize: 12, marginTop: 7 }}>A consulta é somente leitura. Imagens e PDFs até 3 MB. Enter envia; Shift+Enter cria uma linha.</div>
+          <div style={{ color: "#8295ab", fontSize: 12, marginTop: 7 }}>O histórico fica salvo por usuário depois da migração no Supabase. O Arthur só registra ou altera lançamentos quando você pedir. Imagens e PDFs até 3 MB.</div>
         </div>
       </section>
     </Shell>
