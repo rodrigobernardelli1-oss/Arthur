@@ -653,8 +653,8 @@ async function handleAgent(request, onProgress = () => {}) {
     let activeProvider = null;
     async function askAnyProvider() {
       const providers = [
-        ["Gemini", "gemini", googleKeys.length > 0, askGeminiDirect],
         ["OpenAI", "openai", openaiKeys.length > 0, askOpenAI],
+        ["Gemini", "gemini", googleKeys.length > 0, askGeminiDirect],
         ["Vercel AI Gateway", "gateway", Boolean(gatewayKey), askGateway]
       ];
       const errors = [];
