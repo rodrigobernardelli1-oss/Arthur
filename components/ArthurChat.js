@@ -19,23 +19,116 @@ function isArtworkProviderError(content) {
   return /^(Não consegui concluir:|Não consegui gerar o parecer|O provedor reserva)/i.test(String(content || "")) ||
     /to use free ai gateway credit|add a credit card|insufficient.*credit/i.test(String(content || ""));
 }
-function renderAssistantText(content) {
-  const lines = String(content || "").split("\n");
-  return lines.flatMap((line, lineIndex) => {
-    const headingMatch = line.match(/^\s{0,3}#{1,6}\s+(.*)$/);
-    const text = headingMatch ? headingMatch[1] : line;
-    const pieces = text.split(/(\*\*.+?\*\*)/g).filter((part) => part !== "");
-    const formatted = pieces.map((part, index) => {
-      const boldMatch = part.match(/^\*\*(.+)\*\*$/s);
-      return boldMatch
-        ? <strong key={`bold-${lineIndex}-${index}`}>{boldMatch[1]}</strong>
-        : <span key={`text-${lineIndex}-${index}`}>{part}</span>;
-    });
-    const contentLine = headingMatch
-      ? <strong className="formatted-heading" key={`heading-${lineIndex}`}>{formatted}</strong>
-      : formatted;
-    return lineIndex ? [<br key={`break-${lineIndex}`} />, contentLine] : [contentLine];
+function renderInline(content, keyPrefix) {
+  const parts = String(content || "").split(/(\*\*.+?\*\*)/g).filter((part) => part !== "");
+  return parts.map((part, index) => {
+    const bold = part.match(/^\*\*(.+)\*\*$/s);
+    return bold
+      ? <strong key={keyPrefix + "-bold-" + index}>{bold[1]}</strong>
+      : <span key={keyPrefix + "-text-" + index}>{part}</span>;
   });
+}
+
+function splitMarkdownCells(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+}
+
+function parseMarkdownTable(lines, start) {
+  if (start + 1 >= lines.length || !lines[start].includes("|") || !lines[start + 1].includes("|")) return null;
+  const headers = splitMarkdownCells(lines[start]);
+  const separators = splitMarkdownCells(lines[start + 1]);
+  if (headers.length < 2 || separators.length !== headers.length || !separators.every((cell) => /^:?-{3,}:?$/.test(cell))) return null;
+  const rows = [];
+  let end = start + 2;
+  while (end < lines.length && lines[end].includes("|") && lines[end].trim()) {
+    const cells = splitMarkdownCells(lines[end]);
+    if (cells.length === headers.length) rows.push(cells);
+    end++;
+  }
+  return rows.length ? { headers, rows, end } : null;
+}
+
+function parseBrazilNumber(value) {
+  let raw = String(value || "").trim();
+  if (!raw) return null;
+  const negative = /^\\(.*\\)$/.test(raw);
+  raw = raw.replace(/[R$%\\s]/gi, "").replace(/[()]/g, "").replace(/[^\\d,.-]/g, "");
+  if (!raw || !/\\d/.test(raw)) return null;
+  if (raw.includes(",")) raw = raw.replace(/\\./g, "").replace(",", ".");
+  else raw = raw.replace(/,/g, "");
+  const number = Number(raw);
+  if (!Number.isFinite(number)) return null;
+  return negative ? -Math.abs(number) : number;
+}
+
+function MarkdownTable({ headers, rows, chartRequested }) {
+  const candidateColumns = headers.map((header, index) => ({ header, index })).filter(({ header, index }) =>
+    index > 0 && !/\\b(id|os|documento|nota|nf|boleto|parcela|c[oó]digo|refer[eê]ncia)\\b/i.test(header)
+  );
+  const numericColumns = chartRequested ? candidateColumns.map((column) => ({
+    ...column,
+    values: rows.map((row) => parseBrazilNumber(row[column.index]))
+  })).filter((column) => column.values.some((value) => value !== null)) : [];
+  const chartColumns = numericColumns.slice(0, 3);
+  const maxValue = Math.max(0, ...chartColumns.flatMap((column) => column.values.map((value) => Math.abs(value || 0))));
+  const chartRowHeight = 24 + chartColumns.length * 18;
+  const chartHeight = 36 + rows.length * chartRowHeight;
+  const palette = ["#4d8dff", "#47bd91", "#e2a83b"];
+  const chartTitle = chartColumns.length ? "Comparativo visual" : "";
+
+  return <div className="visual-block">
+    {chartColumns.length > 0 && maxValue > 0 ? <section className="bar-chart-card" aria-label="Gráfico de barras">
+      <div className="bar-chart-heading"><strong>{chartTitle}</strong><span>{headers[0]} × valores</span></div>
+      {chartColumns.length > 1 ? <div className="chart-legend">{chartColumns.map((column, index) => <span key={"legend-" + index}><i style={{ background: palette[index] }} />{column.header}</span>)}</div> : null}
+      <div className="chart-scroll"><svg className="bar-chart" viewBox={"0 0 760 " + chartHeight} role="img" aria-label={"Gráfico de barras: " + headers[0] + " comparado com " + chartColumns.map((column) => column.header).join(", ")}>
+        <line x1="154" y1="22" x2="154" y2={chartHeight - 8} className="chart-axis" />
+        {rows.map((row, rowIndex) => {
+          const yBase = 28 + rowIndex * chartRowHeight;
+          const label = row[0].length > 23 ? row[0].slice(0, 22) + "…" : row[0];
+          return <g key={"row-" + rowIndex}>
+            <text x="8" y={yBase + 13} className="chart-label"><title>{row[0]}</title>{label}</text>
+            {chartColumns.map((column, seriesIndex) => {
+              const value = column.values[rowIndex];
+              if (value === null) return null;
+              const width = maxValue ? Math.max(1, Math.abs(value) / maxValue * 430) : 1;
+              const y = yBase + seriesIndex * 18;
+              return <g key={"series-" + rowIndex + "-" + seriesIndex}>
+                <rect x="160" y={y} width={width} height="11" rx="5.5" fill={palette[seriesIndex]}><title>{row[0]} · {column.header}: {row[column.index]}</title></rect>
+                <text x={Math.min(600, 168 + width)} y={y + 10} className="chart-value">{row[column.index]}</text>
+              </g>;
+            })}
+          </g>;
+        })}
+      </svg></div>
+    </section> : null}
+    <div className="table-wrap"><table className="assistant-table">
+      <thead><tr>{headers.map((header, index) => <th key={"head-" + index}>{renderInline(header, "head-" + index)}</th>)}</tr></thead>
+      <tbody>{rows.map((row, rowIndex) => {
+        const isTotal = /total|saldo final/i.test(row[0] || "");
+        return <tr className={isTotal ? "total-row" : ""} key={"body-" + rowIndex}>{row.map((cell, cellIndex) => <td key={"cell-" + rowIndex + "-" + cellIndex}>{renderInline(cell, "cell-" + rowIndex + "-" + cellIndex)}</td>)}</tr>;
+      })}</tbody>
+    </table></div>
+  </div>;
+}
+
+function renderAssistantText(content, chartRequested = false) {
+  const lines = String(content || "").split("\\n");
+  const rendered = [];
+  for (let index = 0; index < lines.length; index++) {
+    const table = parseMarkdownTable(lines, index);
+    if (table) {
+      rendered.push(<MarkdownTable key={"table-" + index} headers={table.headers} rows={table.rows} chartRequested={chartRequested} />);
+      index = table.end - 1;
+      continue;
+    }
+    const heading = lines[index].match(/^\\s{0,3}#{1,6}\\s+(.*)$/);
+    const text = heading ? heading[1] : lines[index];
+    if (index > 0) rendered.push(<br key={"break-" + index} />);
+    rendered.push(heading
+      ? <strong className="formatted-heading" key={"heading-" + index}>{renderInline(text, "heading-" + index)}</strong>
+      : <span key={"line-" + index}>{renderInline(text, "line-" + index)}</span>);
+  }
+  return rendered;
 }
 
 function artworkDisplayContent(content) {
@@ -338,7 +431,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
               return <div key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
-                <div>{message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.fileName && <div className="file-name">📎 {message.fileName}</div>}
+                <div>{message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.fileName && <div className="file-name">📎 {message.fileName}</div>}
               </div>;
             })}
             {(busy || switching) && <div className="working" aria-live="polite"><span className="spinner" />{switching ? "Abrindo conversa…" : progress || "Arthur está trabalhando…"}</div>}
@@ -459,6 +552,36 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         :global(html[data-theme="light"]) .report-heading small,:global(html[data-theme="light"]) .footer-note,:global(html[data-theme="light"]) .file-name{color:#686a73}
         :global(html[data-theme="light"]) .history-warning{background:#fff7df;color:#705500;border-color:#ead58d}
         :global(html[data-theme="light"]) .attached-file{background:#eff7f1;border-color:#cce5d2;color:#315d3e}
+
+        .visual-block{align-self:center;width:100%;max-width:100%;display:flex;flex-direction:column;gap:10px;margin:8px 0 12px}
+        .table-wrap{width:100%;max-width:100%;overflow-x:auto;border:1px solid #30323a;border-radius:12px;background:#15161b;scrollbar-width:thin}
+        .assistant-table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.45}
+        .assistant-table th,.assistant-table td{padding:10px 12px;text-align:left;vertical-align:top;white-space:normal;border-bottom:1px solid #282a31}
+        .assistant-table th{position:sticky;top:0;background:#1b1c22;color:#cfd0d6;font-size:10.5px;letter-spacing:.025em;font-weight:650}
+        .assistant-table tbody tr:nth-child(even){background:#191a20}
+        .assistant-table tbody tr:last-child td{border-bottom:0}
+        .assistant-table .total-row{background:#22242b;font-weight:650;color:#f3f3f5}
+        .bar-chart-card{min-width:0;padding:14px;border:1px solid #30323a;border-radius:12px;background:#15161b}
+        .bar-chart-heading{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-bottom:8px}
+        .bar-chart-heading strong{font-size:11.5px;font-weight:650;color:#e7e7eb}
+        .bar-chart-heading span{font-size:10px;color:#858791}
+        .chart-legend{display:flex;flex-wrap:wrap;gap:7px 14px;margin:0 0 8px;color:#a5a6ae;font-size:10px}
+        .chart-legend span{display:inline-flex;align-items:center;gap:6px}
+        .chart-legend i{width:8px;height:8px;border-radius:50%}
+        .chart-scroll{overflow-x:auto;scrollbar-width:thin}
+        .bar-chart{display:block;width:100%;min-width:600px;height:auto;overflow:visible}
+        .chart-axis{stroke:#3a3c44;stroke-width:1}
+        .chart-label{fill:#bdbec5;font-size:10px;font-family:inherit}
+        .chart-value{fill:#d6d7dd;font-size:9px;font-family:inherit}
+        :global(html[data-theme="light"]) .table-wrap,:global(html[data-theme="light"]) .bar-chart-card{background:#fff;border-color:#e0e2e7}
+        :global(html[data-theme="light"]) .assistant-table th{background:#f0f1f4;color:#373942}
+        :global(html[data-theme="light"]) .assistant-table td{color:#34363e;border-color:#e8e9ed}
+        :global(html[data-theme="light"]) .assistant-table tbody tr:nth-child(even){background:#f8f9fa}
+        :global(html[data-theme="light"]) .assistant-table .total-row{background:#eceef2;color:#202127}
+        :global(html[data-theme="light"]) .bar-chart-heading strong,:global(html[data-theme="light"]) .chart-value{color:#34363e;fill:#34363e}
+        :global(html[data-theme="light"]) .bar-chart-heading span,:global(html[data-theme="light"]) .chart-legend{color:#686a73}
+        :global(html[data-theme="light"]) .chart-label{fill:#555761}
+        :global(html[data-theme="light"]) .chart-axis{stroke:#d5d7dc}
       `}</style>
     </Shell>
   );
