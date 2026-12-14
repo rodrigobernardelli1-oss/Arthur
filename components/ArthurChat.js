@@ -27,6 +27,16 @@ function streamMessage(value) {
   try { return JSON.parse(line.slice(5).trim()); } catch { return null; }
 }
 
+function isArtworkProviderError(content) {
+  return /^(Não consegui concluir:|Não consegui gerar o parecer|O provedor reserva)/i.test(String(content || "")) ||
+    /to use free ai gateway credit|add a credit card|insufficient.*credit/i.test(String(content || ""));
+}
+function artworkDisplayContent(content) {
+  if (/to use free ai gateway credit|add a credit card/i.test(String(content || ""))) {
+    return "Esta tentativa foi encaminhada ao provedor reserva da Vercel, que está pedindo cartão e créditos. Nenhum parecer foi gerado. O Arthur agora prioriza os modelos Gemini configurados; envie a arte novamente para refazer a conferência.";
+  }
+  return content;
+}
 export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "Abra uma pasta do módulo, crie chats separados e mantenha o histórico salvo." }) {
   const initialMessage = artMode ? ART_INITIAL : INITIAL;
   const [messages, setMessages] = useState([initialMessage]);
@@ -337,10 +347,15 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           </div>}
           {historyWarning && <div className="history-warning">{historyWarning}</div>}
           <div ref={scrollRef} aria-live="polite" className="message-list">
-            {messages.map((message, index) => <div key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artMode && message.role === "assistant" && index > 0 ? "art-report" : ""}`}>
-              {artMode && message.role === "assistant" && index > 0 && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
-              <div>{message.content}</div>{message.fileName && <div className="file-name">📎 {message.fileName}</div>}
-            </div>)}
+            {messages.map((message, index) => {
+              const artworkFailure = artMode && message.role === "assistant" && index > 0 && isArtworkProviderError(message.content);
+              const artworkResult = artMode && message.role === "assistant" && index > 0 && !artworkFailure;
+              return <div key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
+                {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
+                {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
+                <div>{artworkFailure ? artworkDisplayContent(message.content) : message.content}</div>{message.fileName && <div className="file-name">📎 {message.fileName}</div>}
+              </div>;
+            })}
             {(busy || switching) && <div className="working" aria-live="polite"><span className="spinner" />{switching ? "Abrindo conversa…" : progress || "Arthur está trabalhando…"}</div>}
           </div>
           <div className={"composer " + (artMode ? "art-composer" : "")}>
@@ -422,6 +437,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         .dot.yellow{background:#f2c45f;box-shadow:0 0 9px #f2c45f40}
         .dot.green{background:#57ce9b;box-shadow:0 0 9px #57ce9b40}
         .art-report{max-width:96%;background:linear-gradient(145deg,#17283a,#14212d);border-color:#39556a;box-shadow:0 8px 24px #0002}
+        .art-failure{max-width:96%;background:#2a2024;border-color:#80484b;color:#ffd5d5}
+        .failure-heading{color:#ff9c9c;border-bottom-color:#593b40}
         .report-heading{display:flex;align-items:center;gap:8px;margin:-1px 0 10px;padding-bottom:9px;border-bottom:1px solid #33485b;color:#cfe5ec}
         .report-heading strong{font-size:11px;letter-spacing:.08em}
         .report-heading small{margin-left:auto;color:#8ea6b7;font-size:11px}
