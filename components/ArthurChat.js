@@ -292,7 +292,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       const response = await fetch("/api/agente", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "text/event-stream", Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(125000),
+        signal: AbortSignal.timeout(285000),
         body: JSON.stringify({ requestId, conversationId, conversationTitle, folder: folderName, message: prompt, history: previous, attachment: artMode ? null : (attachments[0] || null), attachments: artMode ? attachments : undefined })
       });
       const result = await readAgentStream(response);
