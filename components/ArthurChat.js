@@ -153,6 +153,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [editingId, setEditingId] = useState("");
   const [editingTitle, setEditingTitle] = useState("");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [mobileModulePickerOpen, setMobileModulePickerOpen] = useState(false);
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
   const storageKey = lockFolder ? `arthur-conversa-id:${initialFolder}` : "arthur-conversa-id";
@@ -220,9 +221,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setConversations((old) => [{ id, titulo: "Nova conversa", pasta: folderName, criado_em: createdAt, atualizado_em: createdAt }, ...old]);
     setSelectedFolder(folderName);
     setConversationId(id); window.localStorage.setItem(storageKey, id);
-    setMobileSidebarOpen(false);
-    setMessages([]); setText(""); setFiles([]);
-    if (fileRef.current) fileRef.current.value = "";
+    setMobileSidebarOpen(false); setMobileModulePickerOpen(false);
+    setMessages([]); setText(""); setFiles([]);    if (fileRef.current) fileRef.current.value = "";
   }
 
   async function openConversation(id) {
@@ -231,7 +231,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     try {
       await loadConversationMessages(id);
       setConversationId(id); window.localStorage.setItem(storageKey, id);
-      setMobileSidebarOpen(false);
+      setMobileSidebarOpen(false); setMobileModulePickerOpen(false);
       setSelectedFolder(conversations.find((item) => item.id === id)?.pasta || (lockFolder ? initialFolder : FOLDERS[0]));
       setText(""); setFiles([]); if (fileRef.current) fileRef.current.value = "";
     } catch (e) { setError(`Não consegui abrir esse chat: ${e.message}`); }
@@ -240,9 +240,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
 
   async function chooseFolder(folderName) {
     if (lockFolder) return;
-    setSelectedFolder(folderName);
-    if (folderName === ALL_FOLDERS) { setMobileSidebarOpen(false); return; }
-    const latest = conversations.find((item) => (item.pasta || FOLDERS[0]) === folderName);
+    setSelectedFolder(folderName); setMobileModulePickerOpen(false);
+    if (folderName === ALL_FOLDERS) { setMobileSidebarOpen(false); return; }    const latest = conversations.find((item) => (item.pasta || FOLDERS[0]) === folderName);
     if (latest) await openConversation(latest.id);
     else await createConversation(folderName);
   }
@@ -397,8 +396,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     : selectedFolder === ALL_FOLDERS ? conversations : conversations.filter((item) => (item.pasta || FOLDERS[0]) === selectedFolder);
 
   return (
-    <Shell titulo={titulo} sub={subtitulo}>
-      <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
+    <Shell titulo={titulo} sub={subtitulo} mobileCompact>      <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
         {mobileSidebarOpen ? <button type="button" className="mobile-sidebar-overlay" aria-label="Fechar histórico" onClick={() => setMobileSidebarOpen(false)} /> : null}
         <aside className={"chat-sidebar " + (mobileSidebarOpen ? "mobile-visible" : "")}>
           <button type="button" className={"new-chat " + (artMode ? "art-new-chat" : "")} onClick={createConversation} disabled={busy || switching}>{artMode ? "＋ Nova conferência" : "＋ Nova conversa"}</button>
@@ -423,8 +421,14 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         </aside>
         <section className={"chat-panel " + (artMode ? "art-panel" : "")}>
           <div className="mobile-chat-bar">
-            <button type="button" className="mobile-history-button" onClick={() => setMobileSidebarOpen(true)} aria-label="Abrir histórico de conversas"><span aria-hidden="true">☰</span><span>Conversas</span></button>
-            <span className="mobile-chat-current">{artMode ? "Conferência de Artes" : selectedFolder}</span>
+            <button type="button" className="mobile-history-button" onClick={() => { setMobileModulePickerOpen(false); setMobileSidebarOpen(true); }} aria-label="Abrir histórico de conversas"><span aria-hidden="true">☰</span></button>
+            <div className="mobile-picker-wrap">
+              <button type="button" className="mobile-module-picker" onClick={() => setMobileModulePickerOpen((open) => !open)} aria-expanded={mobileModulePickerOpen} aria-label="Escolher módulo ou pasta">{artMode ? "🎨 Conferência de Artes" : selectedFolder} <span aria-hidden="true">⌄</span></button>
+              {mobileModulePickerOpen && !artMode && <div className="mobile-module-menu" role="menu">
+                <button type="button" className="mobile-module-option new-option" onClick={() => createConversation()} disabled={busy || switching}>＋ Nova conversa</button>
+                {[...FOLDERS, ...customFolders].map((folderName) => <button key={folderName} type="button" role="menuitem" className={`mobile-module-option ${selectedFolder === folderName ? "selected" : ""}`} onClick={() => chooseFolder(folderName)} disabled={busy || switching}>{folderName}</button>)}
+              </div>}
+            </div>
             <button type="button" className="mobile-new-chat" onClick={() => createConversation()} disabled={busy || switching} aria-label={artMode ? "Nova conferência" : "Nova conversa"}>＋</button>
           </div>
           {artMode && <div className="art-overview">
@@ -434,6 +438,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           </div>}
           {historyWarning && <div className="history-warning">{historyWarning}</div>}
           <div ref={scrollRef} aria-live="polite" className="message-list">
+            {!artMode && !messages.length && <div className="mobile-empty-state"><div className="empty-mark">A</div><strong>Arthur 3.0</strong><span>Escolha por onde quer começar</span><div className="empty-actions"><button type="button" onClick={() => setMobileModulePickerOpen(true)}>Escolher módulo</button><button type="button" onClick={() => createConversation()}>＋ Novo chat</button></div></div>}
             {messages.map((message, index) => {
               const artworkFailure = artMode && message.role === "assistant" && index > 0 && isArtworkProviderError(message.content);
               const artworkResult = artMode && message.role === "assistant" && index > 0 && !artworkFailure;
