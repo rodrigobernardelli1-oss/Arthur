@@ -244,7 +244,7 @@ async function handleAgent(request, onProgress = () => {}) {
     const openaiKeys = [...new Set([
       process.env.OPENAI_API_KEY, process.env.OPENAI_API_KEY_2
     ].filter(Boolean))];
-    const gatewayKey = process.env.AI_GATEWAY_API_KEY || null;
+    const gatewayKey = process.env.ENABLE_PAID_AI_GATEWAY === "true" ? (process.env.AI_GATEWAY_API_KEY || null) : null;
     const hasAnyAIKey = googleKeys.length > 0 || openaiKeys.length > 0 || Boolean(gatewayKey);
     if (!supabaseUrl || !anonKey || !hasAnyAIKey) return json(500, { error: "Configure o Supabase e ao menos uma chave Gemini, OpenAI ou Vercel AI Gateway." });
 
@@ -477,8 +477,7 @@ async function handleAgent(request, onProgress = () => {}) {
 
     async function askGeminiDirect() {
       const functionDeclarations = [declaration, ...writeDeclarations].map(({ type, name, description, parameters }) => ({ name, description, parameters: geminiSchema(parameters) }));
-      const fallbackModel = geminiModel === "gemini-3.1-flash-lite" ? "gemini-3.8-flash" : "gemini-3.1-flash-lite";
-      const models = [...new Set([geminiModel, fallbackModel])];
+      const models = [...new Set([geminiModel, "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])];
       let lastError;
       let lastStatus = 0;
       let anyKeyRejected = false;
@@ -590,8 +589,16 @@ async function handleAgent(request, onProgress = () => {}) {
         }
       }
       const last = errors[errors.length - 1];
-      if (last?.message) throw new Error(last.message);
-      throw new Error("Nenhum provedor de IA reserva está configurado. Adicione outras chaves na Vercel.");
+      if (last?.message && errors.length === 1 && googleKeys.length > 0 && openaiKeys.length === 0 && !gatewayKey) {
+        throw new Error("Não consegui gerar o parecer nesta tentativa: os modelos Gemini disponíveis estão temporariamente indisponíveis. A mensagem ficou salva; tente novamente em alguns minutos.");
+      }
+      if (last?.message) {
+        if (/credit card|add a credit card|insufficient.*credit|credits.*(required|available)/i.test(last.message)) {
+          throw new Error("O provedor reserva Vercel exige créditos e cartão. Não consegui concluir esta consulta; tente novamente pelo Gemini ou configure outra chave de IA.");
+        }
+        throw new Error(last.message);
+      }
+      throw new Error("Nenhum provedor de IA reserva está configurado. Adicione outra chave de IA na Vercel.");
     }
 
     for (let round = 0; round < 3; round++) {
