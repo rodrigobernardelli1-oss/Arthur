@@ -396,7 +396,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     : selectedFolder === ALL_FOLDERS ? conversations : conversations.filter((item) => (item.pasta || FOLDERS[0]) === selectedFolder);
 
   return (
-    <Shell titulo={titulo} sub={subtitulo} mobileCompact>      <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
+    <Shell titulo={titulo} sub={subtitulo} mobileCompact>\n      <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
         {mobileSidebarOpen ? <button type="button" className="mobile-sidebar-overlay" aria-label="Fechar histórico" onClick={() => setMobileSidebarOpen(false)} /> : null}
         <aside className={"chat-sidebar " + (mobileSidebarOpen ? "mobile-visible" : "")}>
           <button type="button" className={"new-chat " + (artMode ? "art-new-chat" : "")} onClick={createConversation} disabled={busy || switching}>{artMode ? "＋ Nova conferência" : "＋ Nova conversa"}</button>
