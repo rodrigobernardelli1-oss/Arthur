@@ -16,7 +16,7 @@ export default function Shell({ titulo, sub, children, mobileCompact = false }) 
   }, []);
   if (!ok) return <div className="main">Carregando…</div>;
   return (
-    <div className="shell">
+    <div className={"shell " + (mobileCompact ? "mobile-chat-shell" : "")}>
       <nav className="menu">
         <h1>Arthur 3.0</h1>
         {MODULOS.map(([k, n]) => (<a key={k} href={"/" + k} className={path === "/" + k ? "on" : ""}>{n}</a>))}
