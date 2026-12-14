@@ -369,30 +369,70 @@ async function handleAgent(request, onProgress = () => {}) {
       const fallbackModel = geminiModel === "gemini-3.1-flash-lite" ? "gemini-3.8-flash" : "gemini-3.1-flash-lite";
       const models = [...new Set([geminiModel, fallbackModel])];
       let lastError;
-      for (const selectedModel of models) {
-        onProgress(selectedModel === geminiModel ? "Analisando sua solicitação com Gemini…" : "O primeiro modelo está ocupado; tentando uma alternativa…");
-        let response;
-        try {
-          response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(selectedModel)}:generateContent`, {
-            method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": googleKey },
-            signal: AbortSignal.timeout(Math.max(1000, requestDeadline - Date.now() - 10000)),
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemInstruction }] }, contents: googleContents,
-              tools: [{ functionDeclarations }], generationConfig: { temperature: 0.2, maxOutputTokens: maxResponseTokens }
-            })
-          });
-        } catch (error) {
-          lastError = error;
-          if (selectedModel !== models[models.length - 1] && requestDeadline - Date.now() > 20000 && (error?.name === "TimeoutError" || error?.name === "AbortError")) continue;
-          throw error;
+      let lastStatus = 0;
+
+      for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
+        const selectedModel = models[modelIndex];
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (requestDeadline - Date.now() < 12000) break;
+          onProgress(attempt === 0
+            ? (modelIndex === 0 ? "Analisando sua solicitação com Gemini…" : "O primeiro modelo está ocupado; tentando uma alternativa…")
+            : "O modelo está com alta demanda; aguardando um instante e tentando novamente…");
+
+          let response;
+          try {
+            response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(selectedModel) + ":generateContent", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-goog-api-key": googleKey },
+              signal: AbortSignal.timeout(Math.max(1000, requestDeadline - Date.now() - 10000)),
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemInstruction }] },
+                contents: googleContents,
+                tools: [{ functionDeclarations }],
+                generationConfig: { temperature: 0.2, maxOutputTokens: maxResponseTokens }
+              })
+            });
+          } catch (error) {
+            lastError = error;
+            if (modelIndex < models.length - 1 && requestDeadline - Date.now() > 20000) break;
+            if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+              throw new Error("A resposta do Gemini demorou demais. Sua mensagem está salva no chat; tente novamente em instantes.");
+            }
+            throw error;
+          }
+
+          const raw = await response.text();
+          let result;
+          try { result = raw ? JSON.parse(raw) : {}; }
+          catch { throw new Error("O Gemini respondeu com um formato inválido. Tente novamente em instantes."); }
+          if (response.ok) return result.candidates?.[0]?.content;
+
+          lastStatus = response.status;
+          const errorStatus = result.error?.status;
+          const transient = [408, 429, 500, 502, 503, 504].includes(response.status) ||
+            ["UNAVAILABLE", "RESOURCE_EXHAUSTED", "INTERNAL"].includes(errorStatus);
+          lastError = new Error(result.error?.message || "Gemini respondeu HTTP " + response.status + ".");
+
+          if (!transient) {
+            if ([401, 403].includes(response.status)) throw new Error("O Gemini recusou a chave configurada. Confira se GEMINI_API_KEY está ativa no Google AI Studio e na Vercel.");
+            throw new Error("O Gemini não aceitou esta solicitação. Tente novamente ou confira a configuração da chave.");
+          }
+
+          if (attempt < 1 && requestDeadline - Date.now() > 20000) {
+            const backoffMs = Math.min(4000, 900 * (2 ** (attempt + modelIndex))) + Math.floor(Math.random() * 250);
+            onProgress("O modelo está ocupado; vou tentar novamente em poucos segundos…");
+            await new Promise((resolve) => setTimeout(resolve, backoffMs));
+            continue;
+          }
+          break;
         }
-        const raw = await response.text();
-        let result;
-        try { result = raw ? JSON.parse(raw) : {}; } catch { throw new Error(`Gemini respondeu HTTP ${response.status} com conteúdo inválido.`); }
-        if (response.ok) return result.candidates?.[0]?.content;
-        const transient = [408, 429, 500, 502, 503, 504].includes(response.status) || ["UNAVAILABLE", "RESOURCE_EXHAUSTED", "INTERNAL"].includes(result.error?.status);
-        lastError = new Error(result.error?.message || `Gemini respondeu HTTP ${response.status}.`);
-        if (!transient || selectedModel === models[models.length - 1]) throw lastError;
+      }
+
+      if (lastStatus === 429 || /RESOURCE_EXHAUSTED/i.test(lastError?.message || "")) {
+        throw new Error("O Gemini está temporariamente no limite de uso gratuito. Sua mensagem ficou salva; aguarde um pouco e tente novamente.");
+      }
+      if ([500, 502, 503, 504].includes(lastStatus) || /UNAVAILABLE|high demand|overload/i.test(lastError?.message || "")) {
+        throw new Error("Os modelos Gemini estão com alta demanda agora. Sua mensagem ficou salva; tente novamente em alguns instantes.");
       }
       throw lastError || new Error("Os modelos Gemini estão temporariamente indisponíveis.");
     }
