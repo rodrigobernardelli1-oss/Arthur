@@ -437,6 +437,28 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         @media(max-width:900px){.agent-layout{grid-template-columns:220px minmax(0,1fr);gap:9px}}
         @media(max-width:760px){.agent-layout{grid-template-columns:1fr;grid-template-rows:190px minmax(340px,1fr);height:calc(100vh - 138px);min-height:520px}.chat-sidebar{padding:8px}.folder-list,.chat-list{flex-direction:row;overflow-x:auto;overflow-y:hidden;max-height:none}.folder-item{min-width:max-content}.chat-row{min-width:160px;max-width:230px}.chat-list-label{margin:8px 4px 5px}.bubble{max-width:96%}.user-bubble{max-width:88%}.composer-actions input{max-width:68%}.art-steps{align-items:flex-start;flex-direction:column;gap:7px}.art-steps i{display:none}.art-legend{gap:8px 12px}.legend-title{width:100%}.art-report,.art-failure{max-width:100%}}
 
+
+        :global(html[data-theme="light"]) .chat-sidebar,:global(html[data-theme="light"]) .chat-panel{background:#fff;border-color:#e2e4e8;color:#24252b}
+        :global(html[data-theme="light"]) .chat-sidebar{background:#fbfbfc}
+        :global(html[data-theme="light"]) .new-chat,:global(html[data-theme="light"]) .attach-button{background:#f5f6f8;color:#34363e;border-color:#dfe1e6}
+        :global(html[data-theme="light"]) .folder-item,:global(html[data-theme="light"]) .chat-item{color:#555761}
+        :global(html[data-theme="light"]) .folder-item.active,:global(html[data-theme="light"]) .chat-row.active{background:#eceef2;color:#202127}
+        :global(html[data-theme="light"]) .chat-row.active .chat-item{color:#202127}
+        :global(html[data-theme="light"]) .assistant-bubble,:global(html[data-theme="light"]) .working{color:#292a30}
+        :global(html[data-theme="light"]) .user-bubble{background:#f0f1f4;color:#26272d;border-color:#e1e2e6}
+        :global(html[data-theme="light"]) .composer{background:#fff;border-color:#e5e6e9}
+        :global(html[data-theme="light"]) textarea{background:#f6f7f9;color:#24252b;border-color:#dfe1e6}
+        :global(html[data-theme="light"]) textarea::placeholder{color:#858791}
+        :global(html[data-theme="light"]) .send-button{background:#202127;color:#fff}
+        :global(html[data-theme="light"]) .art-overview{background:#f7f8f9;border-color:#e4e6e9}
+        :global(html[data-theme="light"]) .art-overview-heading strong,:global(html[data-theme="light"]) .art-report{color:#27282e}
+        :global(html[data-theme="light"]) .art-overview-heading small,:global(html[data-theme="light"]) .art-steps,:global(html[data-theme="light"]) .art-legend{color:#555761}
+        :global(html[data-theme="light"]) .art-report{background:#fff;border-color:#dfe1e6}
+        :global(html[data-theme="light"]) .art-failure{background:#fff3f3;color:#813b3d;border-color:#edc9ca}
+        :global(html[data-theme="light"]) .report-heading{color:#42444d;border-color:#e2e4e8}
+        :global(html[data-theme="light"]) .report-heading small,:global(html[data-theme="light"]) .footer-note,:global(html[data-theme="light"]) .file-name{color:#686a73}
+        :global(html[data-theme="light"]) .history-warning{background:#fff7df;color:#705500;border-color:#ead58d}
+        :global(html[data-theme="light"]) .attached-file{background:#eff7f1;border-color:#cce5d2;color:#315d3e}
       `}</style>
     </Shell>
   );
