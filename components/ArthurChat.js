@@ -4,21 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Shell from "./Shell";
 import { supabase } from "../lib/supabase";
 
-const INITIAL = { role: "assistant", content: "Olá! Sou o Agente Arthur. Pergunte sobre os dados disponíveis do sistema ou anexe uma imagem/PDF para eu analisar." };
 const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes"];
 const ALL_FOLDERS = "Todas as pastas";
-const ART_INITIAL = { role: "assistant", content: "Bancada de conferência pronta. Anexe a arte final e, se tiver, o gabarito, a ficha ou a OS. Vou comparar os arquivos e organizar o parecer em erros, atenção e itens conferidos." };
 const newId = () => window.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
-
-function instantReply(message, hasFile) {
-  if (hasFile) return null;
-  const normalized = message.trim().toLocaleLowerCase("pt-BR").replace(/[!?,.\s🙂😊👋]+$/u, "");
-  if (/^(oi+|oie+|olá+|ola+|bom dia|boa tarde|boa noite|e aí|eai|iai|iaí|iae|opa|salve|tudo bem|tudo bom)([,!\s]+(tudo( bem| bom| certo)?|como vai))?$/.test(normalized)) {
-    return "Oi, Rodrigo! Tudo certo? 😊 O que você precisa resolver hoje? Posso consultar os dados disponíveis ou analisar uma imagem/PDF que você enviar.";
-  }
-  if (/^(obrigado|obrigada|valeu|obg)$/.test(normalized)) return "Por nada, Rodrigo! Se precisar, é só me chamar.";
-  return null;
-}
 
 function streamMessage(value) {
   if (!value) return null;
@@ -56,9 +44,9 @@ function artworkDisplayContent(content) {
   }
   return content;
 }
-export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "Abra uma pasta do módulo, crie chats separados e mantenha o histórico salvo." }) {
-  const initialMessage = artMode ? ART_INITIAL : INITIAL;
-  const [messages, setMessages] = useState([initialMessage]);
+export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "" }) {
+  const initialMessage = null;
+  const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [text, setText] = useState("");
   const [files, setFiles] = useState([]);
@@ -81,7 +69,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const { data, error: loadError } = await supabase.from("arthur_mensagens")
       .select("papel,conteudo,anexo,criado_em").eq("conversa_id", id).order("criado_em", { ascending: true }).limit(500);
     if (loadError) throw loadError;
-    setMessages(data?.length ? data.map((row) => ({ role: row.papel, content: row.conteudo, fileName: Array.isArray(row.anexo) ? row.anexo.map((item) => item.filename).filter(Boolean).join(", ") || null : row.anexo?.filename || null })) : [initialMessage]);
+    setMessages(data?.length ? data.map((row) => ({ role: row.papel, content: row.conteudo, fileName: Array.isArray(row.anexo) ? row.anexo.map((item) => item.filename).filter(Boolean).join(", ") || null : row.anexo?.filename || null })) : []);
   }, []);
 
   const refreshConversations = useCallback(async (preferredId) => {
@@ -135,7 +123,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setConversations((old) => [{ id, titulo: "Nova conversa", pasta: folderName, criado_em: createdAt, atualizado_em: createdAt }, ...old]);
     setSelectedFolder(folderName);
     setConversationId(id); window.localStorage.setItem(storageKey, id);
-    setMessages([initialMessage]); setText(""); setFiles([]);
+    setMessages([]); setText(""); setFiles([]);
     if (fileRef.current) fileRef.current.value = "";
   }
 
@@ -204,24 +192,6 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     if (fileRef.current) fileRef.current.value = "";
   }
 
-  async function saveQuickTurn(userMessage, assistantMessage) {
-    if (!conversationId) return;
-    const current = conversations.find((item) => item.id === conversationId);
-    const title = !current || current.titulo === "Nova conversa" ? userMessage.content.slice(0, 72) : current.titulo;
-    const folderName = current?.pasta || (selectedFolder === ALL_FOLDERS ? FOLDERS[0] : selectedFolder);
-    const requestId = newId();
-    const now = new Date().toISOString();
-    const [conv, saved] = await Promise.all([
-      supabase.from("arthur_conversas").upsert({ id: conversationId, titulo: title, pasta: folderName, atualizado_em: now }, { onConflict: "id" }),
-      supabase.from("arthur_mensagens").upsert([
-        { conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: userMessage.content },
-        { conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: assistantMessage.content }
-      ], { onConflict: "request_id,papel", ignoreDuplicates: true })
-    ]);
-    if (conv.error || saved.error) setHistoryWarning("A resposta rápida apareceu, mas não foi possível salvá-la. Confira a migração do Supabase.");
-    else setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: title, atualizado_em: now } : item).sort((a, b) => b.atualizado_em.localeCompare(a.atualizado_em)));
-  }
-
   async function readAgentStream(response) {
     if (!response.ok) {
       const raw = await response.text();
@@ -256,13 +226,6 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const upload = files;
     const fileNames = upload.map((item) => item.name).join(", ");
     const userMessage = { role: "user", content: prompt, fileName: fileNames || null };
-    const quickReply = instantReply(prompt, upload.length > 0);
-    if (quickReply) {
-      const assistantMessage = { role: "assistant", content: quickReply };
-      setMessages((old) => [...old, userMessage, assistantMessage]); setText("");
-      await saveQuickTurn(userMessage, assistantMessage);
-      return;
-    }
     setBusy(true); setProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
     const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo(s) anexado(s): ${m.fileName}]` : m.content }));
     setMessages((old) => [...old, userMessage]); setText("");
