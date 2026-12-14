@@ -536,6 +536,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         .art-new-chat{border-color:#3a3c43;background:#1c1d22}
         .art-panel .message-list{gap:14px}
         .agent-layout button:focus-visible,.agent-layout input:focus-visible,.agent-layout textarea:focus-visible,.attach-button:focus-visible{outline:2px solid #9a9ca8;outline-offset:2px}
+        .mobile-chat-bar,.mobile-sidebar-overlay{display:none}
         @media(max-width:900px){.agent-layout{grid-template-columns:220px minmax(0,1fr);gap:9px}}
         @media(max-width:760px){
           .agent-layout{position:relative;display:block;width:100%;height:calc(100dvh - 150px);min-height:360px;max-height:calc(100dvh - 125px);grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);gap:0;overflow:visible}
@@ -608,6 +609,10 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         :global(html[data-theme="light"]) .report-heading small,:global(html[data-theme="light"]) .footer-note,:global(html[data-theme="light"]) .file-name{color:#686a73}
         :global(html[data-theme="light"]) .history-warning{background:#fff7df;color:#705500;border-color:#ead58d}
         :global(html[data-theme="light"]) .attached-file{background:#eff7f1;border-color:#cce5d2;color:#315d3e}
+        :global(html[data-theme="light"]) .mobile-chat-bar{background:#fff;border-color:#e2e4e8}
+        :global(html[data-theme="light"]) .mobile-chat-bar button{background:#f5f6f8;color:#34363e;border-color:#dfe1e6}
+        :global(html[data-theme="light"]) .mobile-chat-current{color:#666873}
+
 
         .visual-block{align-self:center;width:100%;max-width:100%;display:flex;flex-direction:column;gap:10px;margin:8px 0 12px}
         .table-wrap{width:100%;max-width:100%;overflow-x:auto;border:1px solid #30323a;border-radius:12px;background:#15161b;scrollbar-width:thin}
