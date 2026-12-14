@@ -262,16 +262,44 @@ async function handleAgent(request, onProgress = () => {}) {
     const body = await request.json();
     const message = typeof body.message === "string" ? body.message.trim() : "";
     if (!message || message.length > 5000) return json(400, { error: "Escreva uma mensagem de até 5.000 caracteres." });
-    const attachment = body.attachment || null;
-    if (attachment && (!["image/png", "image/jpeg", "image/webp", "application/pdf"].includes(attachment.mimeType) || typeof attachment.data !== "string" || attachment.data.length > 4_000_000)) {
-      return json(400, { error: "Anexe uma imagem PNG/JPEG/WebP ou PDF de até 3 MB." });
+    const submittedAttachments = Array.isArray(body.attachments) ? body.attachments : (body.attachment ? [body.attachment] : []);
+    if (submittedAttachments.length > 3) return json(400, { error: "Envie no máximo 3 arquivos por conferência." });
+    let attachments = submittedAttachments.map((item) => ({
+      filename: String(item?.filename || "anexo").slice(0, 200),
+      mimeType: item?.mimeType,
+      size: Number(item?.size || 0),
+      data: typeof item?.data === "string" ? item.data : "",
+      storagePath: typeof item?.storagePath === "string" ? item.storagePath : ""
+    }));
+    const allowedAttachmentTypes = ["image/png", "image/jpeg", "image/webp", "application/pdf"];
+    if (attachments.some((item) => !allowedAttachmentTypes.includes(item.mimeType) || (!item.storagePath && !item.data) || (item.data && item.data.length > 4_000_000))) {
+      return json(400, { error: "Anexe uma imagem PNG/JPEG/WebP ou PDF válido. Arquivos maiores devem ser enviados pelo armazenamento privado de artes." });
     }
+    const declaredBytes = attachments.reduce((total, item) => total + (item.size || Math.ceil(item.data.length * 3 / 4)), 0);
+    if (declaredBytes > 12 * 1024 * 1024) return json(413, { error: "O conjunto de anexos pode ter até 12 MB por conferência." });
     const conversationId = typeof body.conversationId === "string" && /^[0-9a-f-]{36}$/i.test(body.conversationId) ? body.conversationId : null;
     const folder = FOLDERS.includes(body.folder) ? body.folder : FOLDERS[0];
-    if (attachment) onProgress("Lendo o arquivo anexado…");
+    if (attachments.length) onProgress("Lendo os arquivos enviados…");
     else onProgress("Entendendo o que você pediu…");
 
-    const detailedRequest = Boolean(attachment) || /\b(relat[oó]rio|an[aá]lise|analisar|proje[cç][aã]o|compar[ae]|concilia|completo|programa[cç][aã]o|fluxo de caixa|recomend[ae]|decid[ae]|melhor)\b/i.test(message);
+    attachments = await Promise.all(attachments.map(async (item) => {
+      if (!item.storagePath) return item;
+      const ownPrefix = authData.user.id + "/";
+      if (!item.storagePath.startsWith(ownPrefix) || item.storagePath.includes("..") || item.storagePath.includes("\\")) {
+        throw new Error("O arquivo de arte não pertence à sua sessão.");
+      }
+      const { data: fileBlob, error: storageError } = await supabase.storage.from("arthur-arte").download(item.storagePath);
+      if (storageError || !fileBlob) {
+        throw new Error("Não consegui abrir o anexo privado no Supabase Storage. Confira se o script de armazenamento de artes foi executado.");
+      }
+      if (fileBlob.size > 12 * 1024 * 1024) throw new Error("Cada arquivo da conferência deve ter até 12 MB.");
+      return { ...item, size: fileBlob.size, data: Buffer.from(await fileBlob.arrayBuffer()).toString("base64") };
+    }));
+    const actualBytes = attachments.reduce((total, item) => total + (item.size || Math.ceil(item.data.length * 3 / 4)), 0);
+    if (actualBytes > 12 * 1024 * 1024) return json(413, { error: "O conjunto de arquivos pode ter até 12 MB por conferência." });
+    if (attachments.length && folder === "🎨 Conferência de Artes") onProgress("Separando arte final, gabarito e referências…");
+
+    const detailedRequest = attachments.length > 0 || /\b(relat[oó]rio|an[aá]lise|analisar|proje[cç][aã]o|compar[ae]|concilia|completo|programa[cç][aã]o|fluxo de caixa|recomend[ae]|decid[ae]|melhor)\b/i.test(message);
     const requestedModel = process.env.GEMINI_MODEL || (detailedRequest ? "gemini-3.8-flash" : "gemini-3.1-flash-lite");
     const maxResponseTokens = detailedRequest ? 4000 : 1400;
     const geminiModel = requestedModel.split("/").pop();
@@ -345,16 +373,17 @@ async function handleAgent(request, onProgress = () => {}) {
     const systemInstruction = `${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em São Paulo: ${todaySaoPaulo()}. Converta hoje/amanhã/esta semana para datas ISO antes de consultar.\n\nMemórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada ao pedido foi encontrada."}`;
 
     const userContent = [{ type: "input_text", text: message }];
-    if (attachment?.mimeType.startsWith("image/")) {
-      userContent.push({ type: "input_image", image_url: `data:${attachment.mimeType};base64,${attachment.data}` });
-    }
-    if (attachment?.mimeType === "application/pdf") {
-      userContent.push({ type: "input_file", filename: attachment.filename || "anexo.pdf", file_data: `data:application/pdf;base64,${attachment.data}` });
+    for (const attachment of attachments) {
+      if (attachment.mimeType.startsWith("image/")) {
+        userContent.push({ type: "input_image", image_url: "data:" + attachment.mimeType + ";base64," + attachment.data });
+      } else if (attachment.mimeType === "application/pdf") {
+        userContent.push({ type: "input_file", filename: attachment.filename || "anexo.pdf", file_data: "data:application/pdf;base64," + attachment.data });
+      }
     }
     const input = [...history, { role: "user", content: userContent }];
     const googleContents = [...history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }))];
     const googleUserParts = [{ text: message }];
-    if (attachment) googleUserParts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
+    for (const attachment of attachments) googleUserParts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
     googleContents.push({ role: "user", parts: googleUserParts });
 
     async function saveTurn(answer) {
@@ -367,7 +396,7 @@ async function handleAgent(request, onProgress = () => {}) {
       if (conversationError) console.error("Conversa Arthur não salva:", conversationError.code, conversationError.message);
       onProgress("Salvando esta conversa…");
       const { error } = await supabase.from("arthur_mensagens").upsert([
-        { conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: message, anexo: attachment ? { filename: String(attachment.filename || "anexo").slice(0, 200), mimeType: attachment.mimeType } : null },
+        { conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: message, anexo: attachments.length ? attachments.map((attachment) => ({ filename: attachment.filename, mimeType: attachment.mimeType, storagePath: attachment.storagePath || null })) : null },
         { conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: answer }
       ], { onConflict: "request_id,papel", ignoreDuplicates: true });
       if (error) console.error("Histórico Arthur não salvo:", error.code, error.message);
