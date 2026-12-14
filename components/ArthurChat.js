@@ -7,6 +7,7 @@ import { supabase } from "../lib/supabase";
 const INITIAL = { role: "assistant", content: "Olá! Sou o Agente Arthur. Pergunte sobre os dados disponíveis do sistema ou anexe uma imagem/PDF para eu analisar." };
 const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes"];
 const ALL_FOLDERS = "Todas as pastas";
+const ART_INITIAL = { role: "assistant", content: "Bancada de conferência pronta. Anexe a arte final e, se tiver, o gabarito, a ficha ou a OS. Vou comparar os arquivos e organizar o parecer em erros, atenção e itens conferidos." };
 const newId = () => window.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
 
 function instantReply(message, hasFile) {
@@ -26,11 +27,12 @@ function streamMessage(value) {
   try { return JSON.parse(line.slice(5).trim()); } catch { return null; }
 }
 
-export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, titulo = "Agente Arthur", subtitulo = "Abra uma pasta do módulo, crie chats separados e mantenha o histórico salvo." }) {
-  const [messages, setMessages] = useState([INITIAL]);
+export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "Abra uma pasta do módulo, crie chats separados e mantenha o histórico salvo." }) {
+  const initialMessage = artMode ? ART_INITIAL : INITIAL;
+  const [messages, setMessages] = useState([initialMessage]);
   const [conversations, setConversations] = useState([]);
   const [text, setText] = useState("");
-  const [file, setFile] = useState(null);
+  const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
   const [switching, setSwitching] = useState(true);
   const [progress, setProgress] = useState("");
@@ -50,7 +52,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const { data, error: loadError } = await supabase.from("arthur_mensagens")
       .select("papel,conteudo,anexo,criado_em").eq("conversa_id", id).order("criado_em", { ascending: true }).limit(500);
     if (loadError) throw loadError;
-    setMessages(data?.length ? data.map((row) => ({ role: row.papel, content: row.conteudo, fileName: row.anexo?.filename || null })) : [INITIAL]);
+    setMessages(data?.length ? data.map((row) => ({ role: row.papel, content: row.conteudo, fileName: Array.isArray(row.anexo) ? row.anexo.map((item) => item.filename).filter(Boolean).join(", ") || null : row.anexo?.filename || null })) : [initialMessage]);
   }, []);
 
   const refreshConversations = useCallback(async (preferredId) => {
@@ -74,7 +76,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setSelectedFolder(list.find((item) => item.id === selectedId)?.pasta || (lockFolder ? initialFolder : FOLDERS[0]));
     window.localStorage.setItem(storageKey, selectedId);
     await loadConversationMessages(selectedId);
-  }, [initialFolder, loadConversationMessages, lockFolder, storageKey]);
+  }, [initialFolder, initialMessage, loadConversationMessages, lockFolder, storageKey]);
 
   useEffect(() => {
     let active = true;
@@ -104,7 +106,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setConversations((old) => [{ id, titulo: "Nova conversa", pasta: folderName, criado_em: createdAt, atualizado_em: createdAt }, ...old]);
     setSelectedFolder(folderName);
     setConversationId(id); window.localStorage.setItem(storageKey, id);
-    setMessages([INITIAL]); setText(""); setFile(null);
+    setMessages([initialMessage]); setText(""); setFiles([]);
     if (fileRef.current) fileRef.current.value = "";
   }
 
@@ -115,7 +117,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       await loadConversationMessages(id);
       setConversationId(id); window.localStorage.setItem(storageKey, id);
       setSelectedFolder(conversations.find((item) => item.id === id)?.pasta || (lockFolder ? initialFolder : FOLDERS[0]));
-      setText(""); setFile(null); if (fileRef.current) fileRef.current.value = "";
+      setText(""); setFiles([]); if (fileRef.current) fileRef.current.value = "";
     } catch (e) { setError(`Não consegui abrir esse chat: ${e.message}`); }
     finally { setSwitching(false); }
   }
@@ -142,21 +144,35 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
 
   async function selectFile(event) {
-    const selected = event.target.files?.[0];
+    const selected = Array.from(event.target.files || []);
     setError("");
-    if (!selected) return;
-    if (!["image/png", "image/jpeg", "image/webp", "application/pdf"].includes(selected.type)) {
-      setError("Anexe uma imagem PNG/JPEG/WebP ou um PDF."); event.target.value = ""; return;
+    if (!selected.length) return;
+    if (!artMode && selected.length > 1) { setError("Anexe um arquivo por vez neste chat."); event.target.value = ""; return; }
+    if (artMode && files.length + selected.length > 3) { setError("Na conferência, anexe até 3 arquivos por rodada."); event.target.value = ""; return; }
+    if (selected.some((item) => !["image/png", "image/jpeg", "image/webp", "application/pdf"].includes(item.type))) {
+      setError("Use imagens PNG/JPEG/WebP ou PDFs."); event.target.value = ""; return;
     }
-    if (selected.size > 3 * 1024 * 1024) {
-      setError("O arquivo deve ter até 3 MB."); event.target.value = ""; return;
+    const totalSize = [...files, ...selected].reduce((sum, item) => sum + (item.raw?.size || item.size || 0), 0);
+    if (artMode ? totalSize > 12 * 1024 * 1024 : selected[0].size > 3 * 1024 * 1024) {
+      setError(artMode ? "O conjunto de arquivos pode ter até 12 MB por conferência." : "O arquivo deve ter até 3 MB.");
+      event.target.value = ""; return;
     }
     try {
-      const dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(selected);
-      });
-      setFile({ name: selected.name, mimeType: selected.type, data: String(dataUrl).split(",")[1] });
-    } catch { setError("Não consegui ler esse arquivo."); }
+      const prepared = await Promise.all(selected.map(async (item) => {
+        if (artMode) return { raw: item, name: item.name, mimeType: item.type, size: item.size };
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(item);
+        });
+        return { name: item.name, mimeType: item.type, data: String(dataUrl).split(",")[1], size: item.size };
+      }));
+      setFiles((old) => [...old, ...prepared]);
+      event.target.value = "";
+    } catch { setError("Não consegui ler esses arquivos."); }
+  }
+
+  function removeFile(index) {
+    setFiles((old) => old.filter((_, itemIndex) => itemIndex !== index));
+    if (fileRef.current) fileRef.current.value = "";
   }
 
   async function saveQuickTurn(userMessage, assistantMessage) {
@@ -206,20 +222,22 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
 
   async function send() {
-    const prompt = text.trim() || (file ? "Analise o arquivo anexado e resuma as informações importantes." : "");
+    const prompt = text.trim() || (files.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
     if (!prompt || busy || switching) return;
-    const userMessage = { role: "user", content: prompt, fileName: file?.name || null };
-    const quickReply = instantReply(prompt, Boolean(file));
+    const upload = files;
+    const fileNames = upload.map((item) => item.name).join(", ");
+    const userMessage = { role: "user", content: prompt, fileName: fileNames || null };
+    const quickReply = instantReply(prompt, upload.length > 0);
     if (quickReply) {
       const assistantMessage = { role: "assistant", content: quickReply };
       setMessages((old) => [...old, userMessage, assistantMessage]); setText("");
       await saveQuickTurn(userMessage, assistantMessage);
       return;
     }
-    setBusy(true); setProgress(file ? "Preparando o arquivo para análise…" : "Entendendo sua solicitação…"); setError("");
-    const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo anexado: ${m.fileName}]` : m.content }));
+    setBusy(true); setProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
+    const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo(s) anexado(s): ${m.fileName}]` : m.content }));
     setMessages((old) => [...old, userMessage]); setText("");
-    const upload = file; setFile(null); if (fileRef.current) fileRef.current.value = "";
+    setFiles([]); if (fileRef.current) fileRef.current.value = "";
     const requestId = newId();
     let conversationTitle = "";
     let folderName = "";
@@ -229,10 +247,29 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       folderName = current?.pasta || (selectedFolder === ALL_FOLDERS ? FOLDERS[0] : selectedFolder);
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
-      if (sessionError || !token) throw new Error("Sua sessão expirou. Entre novamente no Arthur.");
+      const userId = sessionData?.session?.user?.id;
+      if (sessionError || !token || !userId) throw new Error("Sua sessão expirou. Entre novamente no Arthur.");
+
+      let attachments = [];
+      if (artMode) {
+        for (let index = 0; index < upload.length; index++) {
+          const item = upload[index];
+          setProgress(`Enviando arquivo ${index + 1} de ${upload.length} para conferência segura…`);
+          const safeName = item.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "arquivo";
+          const storagePath = `${userId}/${conversationId}/${requestId}-${index}-${safeName}`;
+          const { error: storageError } = await supabase.storage.from("arthur-arte").upload(storagePath, item.raw, {
+            contentType: item.mimeType, upsert: false, cacheControl: "3600"
+          });
+          if (storageError) throw new Error(`Não consegui guardar o arquivo no Supabase Storage. Confira a configuração do módulo de artes. (${storageError.message})`);
+          attachments.push({ filename: item.name, mimeType: item.mimeType, size: item.size, storagePath });
+        }
+      } else {
+        attachments = upload.map((item) => ({ filename: item.name, mimeType: item.mimeType, size: item.size, data: item.data }));
+      }
+
       const savedUserTurn = await supabase.from("arthur_mensagens").upsert({
         conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: prompt,
-        anexo: upload ? { filename: upload.name, mimeType: upload.mimeType } : null
+        anexo: artMode ? attachments.map(({ filename, mimeType, storagePath }) => ({ filename, mimeType, storagePath })) : (attachments[0] ? { filename: attachments[0].filename, mimeType: attachments[0].mimeType } : null)
       }, { onConflict: "request_id,papel", ignoreDuplicates: true });
       const savedConversation = await supabase.from("arthur_conversas").upsert({
         id: conversationId, titulo: conversationTitle, pasta: folderName, atualizado_em: new Date().toISOString()
@@ -246,7 +283,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "text/event-stream", Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(125000),
-        body: JSON.stringify({ requestId, conversationId, conversationTitle, folder: folderName, message: prompt, history: previous, attachment: upload ? { filename: upload.name, mimeType: upload.mimeType, data: upload.data } : null })
+        body: JSON.stringify({ requestId, conversationId, conversationTitle, folder: folderName, message: prompt, history: previous, attachment: artMode ? null : (attachments[0] || null), attachments: artMode ? attachments : undefined })
       });
       const result = await readAgentStream(response);
       setMessages((old) => [...old, { role: "assistant", content: result.answer || "Não recebi uma resposta." }]);
@@ -270,14 +307,14 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
 
   return (
     <Shell titulo={titulo} sub={subtitulo}>
-      <div className="agent-layout">
+      <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
         <aside className="chat-sidebar">
-          <button type="button" className="new-chat" onClick={createConversation} disabled={busy || switching}>＋ Nova conversa</button>
+          <button type="button" className={"new-chat " + (artMode ? "art-new-chat" : "")} onClick={createConversation} disabled={busy || switching}>{artMode ? "＋ Nova conferência" : "＋ Nova conversa"}</button>
           {!lockFolder ? <><div className="chat-list-label">Pastas</div>
           <div className="folder-list">
             <button type="button" className={`folder-item ${selectedFolder === ALL_FOLDERS ? "active" : ""}`} onClick={() => chooseFolder(ALL_FOLDERS)} disabled={busy || switching}>Todas as pastas</button>
             {FOLDERS.map((folderName) => <button key={folderName} type="button" className={`folder-item ${selectedFolder === folderName ? "active" : ""}`} onClick={() => chooseFolder(folderName)} disabled={busy || switching}>{folderName}</button>)}
-          </div></> : <div className="chat-list-label">Chats de arte</div>}
+          </div></> : <div className="chat-list-label">Histórico de conferências</div>}
           {!lockFolder && <div className="chat-list-label">Seus chats</div>}
           <div className="chat-list">
             {visibleConversations.map((item) => <div key={item.id} className={`chat-row ${item.id === conversationId ? "active" : ""}`}>
@@ -292,23 +329,30 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
             {!visibleConversations.length && <div className="empty-chats">Nenhum chat nesta pasta. Crie uma conversa para começar.</div>}
           </div>
         </aside>
-        <section className="chat-panel">
+        <section className={"chat-panel " + (artMode ? "art-panel" : "")}>
+          {artMode && <div className="art-overview">
+            <div className="art-overview-heading"><span className="art-icon">✦</span><div><strong>Bancada de Conferência Mega Sul</strong><small>Envie até 3 arquivos para uma revisão técnica comparativa.</small></div></div>
+            <div className="art-steps"><span><b>1</b> Arquivos e REF</span><i></i><span><b>2</b> Faca, medidas e impressão</span><i></i><span><b>3</b> Parecer final</span></div>
+            <div className="art-legend"><span className="legend-title">Legenda do parecer</span><span><b className="dot red"></b> Erro crítico · não liberar</span><span><b className="dot yellow"></b> Atenção · confirmar</span><span><b className="dot green"></b> Conferido · corresponde</span></div>
+          </div>}
           {historyWarning && <div className="history-warning">{historyWarning}</div>}
           <div ref={scrollRef} aria-live="polite" className="message-list">
-            {messages.map((message, index) => <div key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"}`}>
-              {message.content}{message.fileName && <div className="file-name">📎 {message.fileName}</div>}
+            {messages.map((message, index) => <div key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artMode && message.role === "assistant" && index > 0 ? "art-report" : ""}`}>
+              {artMode && message.role === "assistant" && index > 0 && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
+              <div>{message.content}</div>{message.fileName && <div className="file-name">📎 {message.fileName}</div>}
             </div>)}
             {(busy || switching) && <div className="working" aria-live="polite"><span className="spinner" />{switching ? "Abrindo conversa…" : progress || "Arthur está trabalhando…"}</div>}
           </div>
-          <div className="composer">
-            {file && <div className="attached-file">📎 {file.name}<button type="button" onClick={() => { setFile(null); if (fileRef.current) fileRef.current.value = ""; }}>Remover</button></div>}
-            <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="Ex.: Quais contas a receber da Grendene aparecem na última fotografia?" rows={3} maxLength={5000} disabled={busy || switching} />
+          <div className={"composer " + (artMode ? "art-composer" : "")}>
+            {files.length > 0 && <div className="attached-files">{files.map((item, index) => <div className="attached-file" key={item.name + "-" + index}>📎 {item.name}<span>{artMode ? (item.size / 1024 / 1024).toFixed(1) + " MB" : ""}</span><button type="button" onClick={() => removeFile(index)} disabled={busy || switching}>Remover</button></div>)}</div>}
+            <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
             {error && <div role="alert" className="error-text">{error}</div>}
             <div className="composer-actions">
-              <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" onChange={selectFile} disabled={busy || switching} />
-              <button type="button" className="send-button" onClick={send} disabled={busy || switching || (!text.trim() && !file)}>Enviar</button>
+              <label className="attach-button" htmlFor="arthur-attachment">{artMode ? "＋ Anexar arte / referência" : "📎 Anexar arquivo"}</label>
+              <input id="arthur-attachment" ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple={artMode} onChange={selectFile} disabled={busy || switching} />
+              <button type="button" className="send-button" onClick={send} disabled={busy || switching || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
             </div>
-            <div className="footer-note">O Arthur mostra as etapas e encerra a consulta com uma resposta ou um erro claro. Imagens e PDFs até 3 MB.</div>
+            <div className="footer-note">{artMode ? "Até 3 arquivos · 12 MB no total. Os anexos ficam privados no Supabase para análise." : "O Arthur mostra as etapas e encerra a consulta com uma resposta ou um erro claro. Imagens e PDFs até 3 MB."}</div>
           </div>
         </section>
       </div>
@@ -354,7 +398,38 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         .attached-file button{margin-left:8px}
         .footer-note{color:#8295ab;font-size:12px;margin-top:7px}
         .error-text{color:#ff9b9b;margin-top:7px;font-size:13px}
-        @media(max-width:760px){.agent-layout{grid-template-columns:1fr;grid-template-rows:220px minmax(340px,1fr);height:calc(100vh - 135px)}.chat-sidebar{padding:8px}.folder-list,.chat-list{flex-direction:row;overflow-x:auto;overflow-y:hidden;max-height:none}.folder-item{min-width:max-content}.chat-row{min-width:170px;max-width:240px}.chat-list-label{margin:8px 4px 5px}.bubble{max-width:96%}.composer-actions input{max-width:68%}}
+
+        .attached-files{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:9px}
+        .attached-file{display:flex;align-items:center;gap:8px;font-size:12px;color:#b8d8d1;margin-bottom:0;padding:7px 9px;border:1px solid #335346;border-radius:8px;background:#122a27}
+        .attached-file span{color:#8295ab}
+        .attached-file button{margin-left:4px;border:0;background:transparent;color:#b3c5d8;cursor:pointer}
+        .attach-button{display:inline-flex;align-items:center;min-height:36px;padding:8px 12px;border:1px solid #41536a;border-radius:8px;color:#d5e0ec;background:#172435;cursor:pointer;font-size:13px}
+        .attach-button:hover{background:#203249}
+        .composer-actions input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+        .art-overview{padding:15px 17px;border-bottom:1px solid #29394d;background:linear-gradient(115deg,#132638,#152a32 58%,#182735)}
+        .art-overview-heading{display:flex;align-items:center;gap:11px}
+        .art-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:#254b54;color:#94e3cb;font-size:22px}
+        .art-overview-heading strong{display:block;font-size:15px;color:#f0f6fb}
+        .art-overview-heading small{display:block;margin-top:4px;color:#a8bacb;font-size:12px}
+        .art-steps{display:flex;align-items:center;gap:10px;margin:14px 0;color:#c4d2df;font-size:11px}
+        .art-steps span{display:flex;align-items:center;gap:6px;white-space:nowrap}
+        .art-steps b{display:grid;place-items:center;width:19px;height:19px;border-radius:50%;background:#284553;color:#a8e5d4;font-size:10px}
+        .art-steps i{height:1px;min-width:16px;flex:1;background:#3b5264}
+        .art-legend{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;border-top:1px solid #2e4354;padding-top:10px;color:#b8c8d7;font-size:11px}
+        .legend-title{color:#829ab0;text-transform:uppercase;letter-spacing:.06em;font-size:10px;font-weight:700}
+        .dot{display:inline-block;width:9px;height:9px;margin-right:5px;border-radius:50%}
+        .dot.red{background:#f16e70;box-shadow:0 0 9px #f16e7040}
+        .dot.yellow{background:#f2c45f;box-shadow:0 0 9px #f2c45f40}
+        .dot.green{background:#57ce9b;box-shadow:0 0 9px #57ce9b40}
+        .art-report{max-width:96%;background:linear-gradient(145deg,#17283a,#14212d);border-color:#39556a;box-shadow:0 8px 24px #0002}
+        .report-heading{display:flex;align-items:center;gap:8px;margin:-1px 0 10px;padding-bottom:9px;border-bottom:1px solid #33485b;color:#cfe5ec}
+        .report-heading strong{font-size:11px;letter-spacing:.08em}
+        .report-heading small{margin-left:auto;color:#8ea6b7;font-size:11px}
+        .art-composer{background:#121e2b}
+        .art-composer textarea{min-height:88px;border-color:#3a5367}
+        .art-new-chat{border-color:#376052;background:linear-gradient(110deg,#19372f,#20364a)}
+        .art-panel .message-list{gap:14px}
+        @media(max-width:760px){.art-steps{align-items:flex-start;flex-direction:column;gap:7px}.art-steps i{display:none}.art-legend{gap:8px 12px}.legend-title{width:100%}.art-report{max-width:100%}.agent-layout{grid-template-columns:1fr;grid-template-rows:220px minmax(340px,1fr);height:calc(100vh - 135px)}.chat-sidebar{padding:8px}.folder-list,.chat-list{flex-direction:row;overflow-x:auto;overflow-y:hidden;max-height:none}.folder-item{min-width:max-content}.chat-row{min-width:170px;max-width:240px}.chat-list-label{margin:8px 4px 5px}.bubble{max-width:96%}.composer-actions input{max-width:68%}}
       `}</style>
     </Shell>
   );
