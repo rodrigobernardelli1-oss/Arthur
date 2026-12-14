@@ -219,10 +219,16 @@ async function handleAgent(request, onProgress = () => {}) {
     // Isso evita exigir cartão para os créditos de teste do Gateway.
     // O Google AI Studio também emite chaves novas com prefixo AQ.; não validar
     // pelo prefixo, pois ambos os formatos usam o header x-goog-api-key.
-    const googleKey = process.env.GOOGLE_GEMINI_API_KEY || process.env.GEMINI_API_KEY || null;
-    const gatewayKey = process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN;
-    const useGeminiDirect = Boolean(googleKey);
-    if (!supabaseUrl || !anonKey || (!googleKey && !gatewayKey)) return json(500, { error: "Configure o Supabase e uma chave de IA: GOOGLE_GEMINI_API_KEY para Gemini direto ou AI_GATEWAY_API_KEY para Vercel AI Gateway." });
+    const googleKeys = [...new Set([
+      process.env.GOOGLE_GEMINI_API_KEY, process.env.GEMINI_API_KEY,
+      process.env.GEMINI_API_KEY_2, process.env.GEMINI_API_KEY_3
+    ].filter(Boolean))];
+    const openaiKeys = [...new Set([
+      process.env.OPENAI_API_KEY, process.env.OPENAI_API_KEY_2
+    ].filter(Boolean))];
+    const gatewayKey = process.env.AI_GATEWAY_API_KEY || null;
+    const hasAnyAIKey = googleKeys.length > 0 || openaiKeys.length > 0 || Boolean(gatewayKey);
+    if (!supabaseUrl || !anonKey || !hasAnyAIKey) return json(500, { error: "Configure o Supabase e ao menos uma chave Gemini, OpenAI ou Vercel AI Gateway." });
 
     const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
     if (!token) return json(401, { error: "Sua sessão expirou. Saia e entre novamente no Arthur." });
@@ -251,7 +257,8 @@ async function handleAgent(request, onProgress = () => {}) {
     const requestedModel = process.env.GEMINI_MODEL || (detailedRequest ? "gemini-3.8-flash" : "gemini-3.1-flash-lite");
     const maxResponseTokens = detailedRequest ? 4000 : 1400;
     const geminiModel = requestedModel.split("/").pop();
-    const gatewayModel = requestedModel.includes("/") ? requestedModel : `google/${requestedModel}`;
+    const openaiModel = process.env.OPENAI_MODEL || "gpt-4.1-mini";
+    const gatewayModel = process.env.AI_GATEWAY_MODEL || "openai/gpt-4.1-mini";
     const declaration = {
       type: "function",
       name: "consultar_dados",
@@ -364,77 +371,180 @@ async function handleAgent(request, onProgress = () => {}) {
       return result;
     }
 
+    async function askOpenAI() {
+      const errors = [];
+      for (let keyIndex = 0; keyIndex < openaiKeys.length; keyIndex++) {
+        const apiKey = openaiKeys[keyIndex];
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (requestDeadline - Date.now() < 12000) break;
+          onProgress(attempt === 0
+            ? (keyIndex === 0 ? "Consultando OpenAI como provedor alternativo…" : "Tentando a chave reserva da OpenAI…")
+            : "OpenAI está ocupado; tentando novamente…");
+          let response;
+          try {
+            response = await fetch("https://api.openai.com/v1/responses", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
+              signal: AbortSignal.timeout(Math.max(1000, requestDeadline - Date.now() - 10000)),
+              body: JSON.stringify({
+                model: openaiModel,
+                instructions: systemInstruction,
+                input,
+                tools: [declaration, ...writeDeclarations],
+                tool_choice: "auto",
+                max_output_tokens: maxResponseTokens,
+                store: false
+              })
+            });
+          } catch (error) {
+            errors.push(error?.message || "Falha de conexão com OpenAI.");
+            break;
+          }
+          const raw = await response.text();
+          let result;
+          try { result = raw ? JSON.parse(raw) : {}; }
+          catch { errors.push("A OpenAI respondeu com um formato inválido."); break; }
+          if (response.ok) return result;
+          const status = result.error?.status || "";
+          const transient = [408, 429, 500, 502, 503, 504].includes(response.status) ||
+            ["rate_limit_exceeded", "server_error", "temporarily_unavailable"].includes(status);
+          errors.push(result.error?.message || "OpenAI respondeu HTTP " + response.status + ".");
+          if ([401, 403].includes(response.status)) break;
+          if (transient && attempt === 0 && requestDeadline - Date.now() > 20000) {
+            onProgress("OpenAI está temporariamente indisponível; vou tentar novamente…");
+            await new Promise((resolve) => setTimeout(resolve, 900 + Math.floor(Math.random() * 300)));
+            continue;
+          }
+          break;
+        }
+      }
+      const detail = errors[errors.length - 1] || "";
+      if (/401|403|invalid api key|incorrect api key/i.test(detail)) {
+        throw new Error("A chave reserva da OpenAI foi recusada. Confira OPENAI_API_KEY na Vercel.");
+      }
+      if (/429|rate.?limit|quota|billing/i.test(detail)) {
+        throw new Error("A OpenAI está sem cota ou limite disponível para esta chave.");
+      }
+      throw new Error("A OpenAI também não conseguiu responder. Confira OPENAI_API_KEY e a disponibilidade do serviço.");
+    }
+
     async function askGeminiDirect() {
       const functionDeclarations = [declaration, ...writeDeclarations].map(({ type, name, description, parameters }) => ({ name, description, parameters: geminiSchema(parameters) }));
       const fallbackModel = geminiModel === "gemini-3.1-flash-lite" ? "gemini-3.8-flash" : "gemini-3.1-flash-lite";
       const models = [...new Set([geminiModel, fallbackModel])];
       let lastError;
       let lastStatus = 0;
+      let anyKeyRejected = false;
 
-      for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
-        const selectedModel = models[modelIndex];
-        for (let attempt = 0; attempt < 2; attempt++) {
-          if (requestDeadline - Date.now() < 12000) break;
-          onProgress(attempt === 0
-            ? (modelIndex === 0 ? "Analisando sua solicitação com Gemini…" : "O primeiro modelo está ocupado; tentando uma alternativa…")
-            : "O modelo está com alta demanda; aguardando um instante e tentando novamente…");
+      for (let keyIndex = 0; keyIndex < googleKeys.length; keyIndex++) {
+        const apiKey = googleKeys[keyIndex];
+        let keyRejected = false;
+        for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
+          const selectedModel = models[modelIndex];
+          for (let attempt = 0; attempt < 2; attempt++) {
+            if (requestDeadline - Date.now() < 12000) break;
+            onProgress(attempt > 0
+              ? "Gemini está com alta demanda; tentando novamente…"
+              : keyIndex > 0
+                ? "A chave Gemini principal falhou; tentando uma chave reserva…"
+                : modelIndex > 0
+                  ? "O modelo principal está ocupado; tentando outro modelo Gemini…"
+                  : "Consultando Gemini…");
 
-          let response;
-          try {
-            response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(selectedModel) + ":generateContent", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "x-goog-api-key": googleKey },
-              signal: AbortSignal.timeout(Math.max(1000, requestDeadline - Date.now() - 10000)),
-              body: JSON.stringify({
-                systemInstruction: { parts: [{ text: systemInstruction }] },
-                contents: googleContents,
-                tools: [{ functionDeclarations }],
-                generationConfig: { temperature: 0.2, maxOutputTokens: maxResponseTokens }
-              })
-            });
-          } catch (error) {
-            lastError = error;
-            if (modelIndex < models.length - 1 && requestDeadline - Date.now() > 20000) break;
-            if (error?.name === "TimeoutError" || error?.name === "AbortError") {
-              throw new Error("A resposta do Gemini demorou demais. Sua mensagem está salva no chat; tente novamente em instantes.");
+            let response;
+            try {
+              response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(selectedModel) + ":generateContent", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+                signal: AbortSignal.timeout(Math.max(1000, requestDeadline - Date.now() - 10000)),
+                body: JSON.stringify({
+                  systemInstruction: { parts: [{ text: systemInstruction }] },
+                  contents: googleContents,
+                  tools: [{ functionDeclarations }],
+                  generationConfig: { temperature: 0.2, maxOutputTokens: maxResponseTokens }
+                })
+              });
+            } catch (error) {
+              lastError = error;
+              if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+                if (requestDeadline - Date.now() > 20000 && (modelIndex < models.length - 1 || keyIndex < googleKeys.length - 1)) break;
+                throw new Error("O Gemini demorou para responder. Vou verificar os outros provedores configurados.");
+              }
+              break;
             }
-            throw error;
+
+            const raw = await response.text();
+            let result;
+            try { result = raw ? JSON.parse(raw) : {}; }
+            catch { throw new Error("O Gemini respondeu com um formato inválido."); }
+            if (response.ok) return result.candidates?.[0]?.content;
+
+            lastStatus = response.status;
+            const errorStatus = result.error?.status;
+            const transient = [408, 429, 500, 502, 503, 504].includes(response.status) ||
+              ["UNAVAILABLE", "RESOURCE_EXHAUSTED", "INTERNAL"].includes(errorStatus);
+            lastError = new Error(result.error?.message || "Gemini respondeu HTTP " + response.status + ".");
+
+            if ([401, 403].includes(response.status)) {
+              anyKeyRejected = true;
+              keyRejected = true;
+              break;
+            }
+            if (!transient) throw new Error("Gemini recusou esta solicitação (HTTP " + response.status + ").");
+            if (attempt === 0 && requestDeadline - Date.now() > 20000) {
+              const backoffMs = Math.min(2500, 700 * (2 ** (attempt + modelIndex))) + Math.floor(Math.random() * 250);
+              onProgress("Gemini está ocupado; aguardando um instante antes de tentar outra vez…");
+              await new Promise((resolve) => setTimeout(resolve, backoffMs));
+              continue;
+            }
+            break;
           }
-
-          const raw = await response.text();
-          let result;
-          try { result = raw ? JSON.parse(raw) : {}; }
-          catch { throw new Error("O Gemini respondeu com um formato inválido. Tente novamente em instantes."); }
-          if (response.ok) return result.candidates?.[0]?.content;
-
-          lastStatus = response.status;
-          const errorStatus = result.error?.status;
-          const transient = [408, 429, 500, 502, 503, 504].includes(response.status) ||
-            ["UNAVAILABLE", "RESOURCE_EXHAUSTED", "INTERNAL"].includes(errorStatus);
-          lastError = new Error(result.error?.message || "Gemini respondeu HTTP " + response.status + ".");
-
-          if (!transient) {
-            if ([401, 403].includes(response.status)) throw new Error("O Gemini recusou a chave configurada. Confira se GEMINI_API_KEY está ativa no Google AI Studio e na Vercel.");
-            throw new Error("O Gemini não aceitou esta solicitação. Tente novamente ou confira a configuração da chave.");
-          }
-
-          if (attempt < 1 && requestDeadline - Date.now() > 20000) {
-            const backoffMs = Math.min(4000, 900 * (2 ** (attempt + modelIndex))) + Math.floor(Math.random() * 250);
-            onProgress("O modelo está ocupado; vou tentar novamente em poucos segundos…");
-            await new Promise((resolve) => setTimeout(resolve, backoffMs));
-            continue;
-          }
-          break;
+          if (keyRejected) break;
         }
       }
 
+      if (anyKeyRejected && lastStatus === 401) {
+        throw new Error("As chaves Gemini configuradas foram recusadas. Confira GOOGLE_GEMINI_API_KEY e GEMINI_API_KEY na Vercel.");
+      }
+      if (anyKeyRejected && lastStatus === 403) {
+        throw new Error("O Gemini bloqueou a chave ou o acesso ao projeto. Confira as chaves reservas e as permissões no Google AI Studio.");
+      }
       if (lastStatus === 429 || /RESOURCE_EXHAUSTED/i.test(lastError?.message || "")) {
-        throw new Error("O Gemini está temporariamente no limite de uso gratuito. Sua mensagem ficou salva; aguarde um pouco e tente novamente.");
+        throw new Error("O Gemini atingiu um limite temporário de uso. Vou tentar os outros provedores configurados.");
       }
       if ([500, 502, 503, 504].includes(lastStatus) || /UNAVAILABLE|high demand|overload/i.test(lastError?.message || "")) {
-        throw new Error("Os modelos Gemini estão com alta demanda agora. Sua mensagem ficou salva; tente novamente em alguns instantes.");
+        throw new Error("Os modelos Gemini estão temporariamente sobrecarregados. Vou tentar os outros provedores configurados.");
       }
-      throw lastError || new Error("Os modelos Gemini estão temporariamente indisponíveis.");
+      throw lastError || new Error("Gemini está temporariamente indisponível.");
+    }
+
+    const unavailableProviders = new Set();
+    let activeProvider = null;
+    async function askAnyProvider() {
+      const providers = [
+        ["Gemini", "gemini", googleKeys.length > 0, askGeminiDirect],
+        ["OpenAI", "openai", openaiKeys.length > 0, askOpenAI],
+        ["Vercel AI Gateway", "gateway", Boolean(gatewayKey), askGateway]
+      ];
+      const errors = [];
+      for (const [label, name, enabled, ask] of providers) {
+        if (!enabled || unavailableProviders.has(name)) continue;
+        if (activeProvider && name !== activeProvider) {
+          onProgress(label + " como provedor alternativo…");
+        }
+        try {
+          const result = await ask();
+          activeProvider = name;
+          return { provider: name, result };
+        } catch (error) {
+          unavailableProviders.add(name);
+          errors.push(error);
+          onProgress(label + " indisponível; verificando o próximo provedor…");
+        }
+      }
+      const last = errors[errors.length - 1];
+      if (last?.message) throw new Error(last.message);
+      throw new Error("Nenhum provedor de IA reserva está configurado. Adicione outras chaves na Vercel.");
     }
 
     for (let round = 0; round < 3; round++) {
@@ -443,32 +553,48 @@ async function handleAgent(request, onProgress = () => {}) {
       let googleModelContent = null;
       let googleParts = [];
       let googleFunctionResponses = [];
-      if (useGeminiDirect) {
-        googleModelContent = await askGeminiDirect();
+      const modelResponse = await askAnyProvider();
+      const responseProvider = modelResponse.provider;
+      const result = modelResponse.result;
+
+      if (responseProvider === "gemini") {
+        googleModelContent = result;
         googleParts = googleModelContent?.parts || [];
         calls = googleParts.filter((item) => item.functionCall).map((item, index) => ({
           name: item.functionCall.name,
           arguments: JSON.stringify(item.functionCall.args || {}),
-          call_id: item.functionCall.id || `${requestId}-${round}-${index}`
+          call_id: item.functionCall.id || requestId + "-" + round + "-" + index
         }));
       } else {
-        const result = await askGateway();
         output = Array.isArray(result.output) ? result.output : [];
         calls = output.filter((item) => item.type === "function_call");
-        if (!calls.length) {
-          const answer = result.output_text || "Não recebi uma resposta.";
-          const historySaved = await saveTurn(answer);
-          return json(200, { answer, historySaved });
-        }
       }
+
       if (!calls.length) {
-        const answer = googleParts.map((item) => item.text || "").filter(Boolean).join("\n").trim() || "Não recebi uma resposta.";
+        const answer = responseProvider === "gemini"
+          ? googleParts.map((item) => item.text || "").filter(Boolean).join("\n").trim() || "Não recebi uma resposta."
+          : result.output_text || "Não recebi uma resposta.";
         const historySaved = await saveTurn(answer);
-        return json(200, { answer, historySaved });
+        return json(200, { answer, historySaved, provider: responseProvider });
       }
+
       onProgress("Conferindo os registros encontrados…");
-      if (useGeminiDirect) googleContents.push(googleModelContent);
-      else input.push(...output);
+      if (responseProvider === "gemini") {
+        googleContents.push(googleModelContent);
+        for (const call of calls) {
+          input.push({ type: "function_call", call_id: call.call_id, name: call.name, arguments: call.arguments });
+        }
+      } else {
+        input.push(...output);
+        googleContents.push({
+          role: "model",
+          parts: calls.map((call) => {
+            let args = {};
+            try { args = JSON.parse(call.arguments || "{}"); } catch {}
+            return { functionCall: { name: call.name, args } };
+          })
+        });
+      }
       for (const call of calls) {
         let args = {};
         try { args = JSON.parse(call.arguments || "{}"); } catch {}
@@ -550,10 +676,10 @@ async function handleAgent(request, onProgress = () => {}) {
         } else {
           toolResult = { error: "Ferramenta não disponível." };
         }
-        if (useGeminiDirect) googleFunctionResponses.push({ functionResponse: { name: call.name, response: toolResult } });
-        else input.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(toolResult) });
+        googleFunctionResponses.push({ functionResponse: { name: call.name, response: toolResult } });
+        input.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(toolResult) });
       }
-      if (useGeminiDirect) googleContents.push({ role: "user", parts: googleFunctionResponses });
+      googleContents.push({ role: "user", parts: googleFunctionResponses });
     }
     return json(200, { answer: "Consultei as fontes disponíveis, mas não consegui fechar a resposta. Tente especificar o cliente, OS ou período." });
   } catch (error) {
