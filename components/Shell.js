@@ -10,6 +10,8 @@ export const MODULOS = [
 export default function Shell({ titulo, sub, children }) {
   const path = usePathname(); const [ok, setOk] = useState(false);
   useEffect(() => {
+    const savedTheme = window.localStorage.getItem("arthur-theme");
+    document.documentElement.dataset.theme = savedTheme === "light" ? "light" : "dark";
     supabase.auth.getSession().then(({ data }) => { if (!data.session) window.location.href = "/login"; else setOk(true); });
   }, []);
   if (!ok) return <div className="main">Carregando…</div>;
