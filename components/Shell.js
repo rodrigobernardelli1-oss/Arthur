@@ -7,7 +7,7 @@ export const MODULOS = [
   ["compras", "📦 Compras e Estoque"], ["comercial", "🤝 Comercial e Clientes"], ["auditoria", "📊 Auditoria e Balanços"],
   ["agente", "🧑‍💼 Agente Arthur"], ["configuracoes", "⚙️ Configurações"], ["arte", "🎨 Conferência Arte"],
 ];
-export default function Shell({ titulo, sub, children }) {
+export default function Shell({ titulo, sub, children, mobileCompact = false }) {
   const path = usePathname(); const [ok, setOk] = useState(false);
   useEffect(() => {
     const savedTheme = window.localStorage.getItem("arthur-theme");
@@ -22,7 +22,7 @@ export default function Shell({ titulo, sub, children }) {
         {MODULOS.map(([k, n]) => (<a key={k} href={"/" + k} className={path === "/" + k ? "on" : ""}>{n}</a>))}
         <button onClick={async () => { await supabase.auth.signOut(); window.location.href = "/login"; }}>Sair</button>
       </nav>
-      <main className="main"><h2>{titulo}</h2>{sub ? <p className="sub">{sub}</p> : null}{children}</main>
+      <main className={"main " + (mobileCompact ? "mobile-compact-main" : "")}><h2>{titulo}</h2>{sub ? <p className="sub">{sub}</p> : null}{children}</main>
     </div>
   );
 }
