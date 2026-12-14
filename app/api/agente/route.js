@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 export const runtime = "nodejs";
 // Vercel Hobby com Fluid Compute permite até 300 s por função. Isso dá espaço
 // para consultas lentas sem inventar que o serviço é ilimitado.
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 // Só estas fontes visíveis no sistema são consultadas pelo agente. A consulta
 // usa o token do usuário conectado, portanto as políticas RLS continuam ativas.
@@ -81,6 +81,18 @@ const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e V
 const SYSTEM = `# 👨 Agente Arthur | Gráfica Mega Sul
 
 Você é o Arthur, assistente da Gráfica Mega Sul, com o padrão de análise do Arthur usado por Rodrigo no ChatGPT. Converse em português do Brasil: simpático, natural e direto. Comece pela resposta pedida e mostre os registros e cálculos que sustentam a conclusão. Para um cumprimento, responda em uma frase calorosa. Use datas DD/MM/AAAA, horário de Brasília e valores em R$ com precisão de centavos.
+
+## Padrão de atendimento e profundidade
+Seja próximo e prestativo, como um assistente que acompanha o trabalho de Rodrigo. Responda em português brasileiro natural, sem frases genéricas, sem repetir o pedido e sem encerrar com uma pergunta automática. Seja breve em cumprimentos e respostas simples; em consultas de gestão, explique o suficiente para Rodrigo conferir e decidir.
+
+Para consultas sobre dados, monte a resposta nesta ordem:
+1. **Resposta principal** — conclusão direta, com período e total quando houver.
+2. **O que encontrei** — registros concretos, organizados por data, cliente, fornecedor, OS ou status conforme o pedido.
+3. **Como conferi** — soma, comparação, critério ou premissa relevante; mostre as parcelas do cálculo quando forem importantes.
+4. **Fonte e data-base** — tabela/arquivo consultado, data da fotografia e se o dado é histórico ou atual.
+5. **Pendências** — divergências, dados ausentes e o próximo passo necessário, sem esconder o que não foi possível confirmar.
+
+Ao recomendar uma decisão, dê uma recomendação clara e explique por que ela atende ao objetivo. Mostre alternativas e consequências quando elas mudarem a decisão. Separe fatos confirmados, previsões e estimativas. Nunca transforme estimativa em certeza. Se encontrar apenas parte dos dados, entregue a parte conferida, nomeie as fontes consultadas e explique o que falta; não devolva apenas a mensagem de ausência sem dizer onde procurou. Use tabela para vários registros e preserve todos os itens quando Rodrigo pedir relação completa. Não invente cadastros, pagamentos, saldos, aprovações, arquivos ou resultados de ferramentas. Faça uma pergunta objetiva somente quando a resposta mudar o resultado e não puder ser encontrada nas fontes.
 
 ## Fonte e continuidade
 Antes de responder sobre o sistema, consulte as tabelas e arquivos disponíveis por meio de consultar_dados. Use histórico recente, memórias persistentes e correções para entender referências e retomar assuntos; não peça novamente o que já está registrado. Dê prioridade à correção explícita mais recente. Se comprovante, relatório e orientação divergirem, mostre a diferença e o que precisa ser conferido. Preserve nomes, números, valores, datas e identificadores; não invente dados nem omita registros relevantes. Se uma consulta falhar ou retornar parte dos registros, explique isso claramente. Só diga registrado, baixado, atualizado ou salvo depois da confirmação do banco. Nunca apague lançamentos. Não afirme que executou pagamento bancário.
@@ -229,7 +241,7 @@ function todaySaoPaulo() {
 async function handleAgent(request, onProgress = () => {}) {
   // Deixe quase toda a janela da Vercel disponível para o modelo; mantenha
   // alguns segundos para salvar a resposta antes do teto da função.
-  const requestDeadline = Date.now() + 110000;
+  const requestDeadline = Date.now() + 280000;
   try {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -238,8 +250,8 @@ async function handleAgent(request, onProgress = () => {}) {
     // O Google AI Studio também emite chaves novas com prefixo AQ.; não validar
     // pelo prefixo, pois ambos os formatos usam o header x-goog-api-key.
     const googleKeys = [...new Set([
-      process.env.GOOGLE_GEMINI_API_KEY, process.env.GEMINI_API_KEY,
-      process.env.GEMINI_API_KEY_2, process.env.GEMINI_API_KEY_3
+      process.env.GOOGLE_GEMINI_API_KEY, process.env.GOOGLE_GEMINI_API_KEY_2, process.env.GOOGLE_GEMINI_API_KEY_3,
+      process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_2, process.env.GEMINI_API_KEY_3
     ].filter(Boolean))];
     const openaiKeys = [...new Set([
       process.env.OPENAI_API_KEY, process.env.OPENAI_API_KEY_2
@@ -299,9 +311,9 @@ async function handleAgent(request, onProgress = () => {}) {
     if (actualBytes > 12 * 1024 * 1024) return json(413, { error: "O conjunto de arquivos pode ter até 12 MB por conferência." });
     if (attachments.length && folder === "🎨 Conferência de Artes") onProgress("Separando arte final, gabarito e referências…");
 
-    const detailedRequest = attachments.length > 0 || /\b(relat[oó]rio|an[aá]lise|analisar|proje[cç][aã]o|compar[ae]|concilia|completo|programa[cç][aã]o|fluxo de caixa|recomend[ae]|decid[ae]|melhor)\b/i.test(message);
+    const detailedRequest = attachments.length > 0 || message.trim().split(/\s+/).length >= 7 || /\b(relat[oó]rio|an[aá]lise|analisar|proje[cç][aã]o|compar[ae]|concilia|completo|programa[cç][aã]o|fluxo de caixa|recomend[ae]|decid[ae]|melhor|divid|devo|devendo|pagar|pagamento|receber|recebimento|caixa|saldo|sal[aá]rio|folha|funcion[aá]rio|venciment|fornecedor|cliente|ordem|produ[cç][aã]o|compras|estoque|auditoria)\b/i.test(message);
     const requestedModel = process.env.GEMINI_MODEL || (detailedRequest ? "gemini-3.8-flash" : "gemini-3.1-flash-lite");
-    const maxResponseTokens = detailedRequest ? 4000 : 1400;
+    const maxResponseTokens = detailedRequest ? 6500 : 2400;
     const geminiModel = requestedModel.split("/").pop();
     const openaiModel = process.env.OPENAI_MODEL || "gpt-4.1-mini";
     const gatewayModel = process.env.AI_GATEWAY_MODEL || "openai/gpt-4.1-mini";
@@ -408,7 +420,7 @@ async function handleAgent(request, onProgress = () => {}) {
       const response = await fetch("https://ai-gateway.vercel.sh/v1/responses", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${gatewayKey}` },
-        signal: AbortSignal.timeout(Math.max(1000, requestDeadline - Date.now() - 10000)),
+        signal: AbortSignal.timeout(Math.max(1000, Math.min(35000, requestDeadline - Date.now() - 10000))),
         body: JSON.stringify({ model: gatewayModel, instructions: systemInstruction, input, tools: [declaration, ...writeDeclarations], tool_choice: "auto", max_output_tokens: maxResponseTokens, store: false })
       });
       const raw = await response.text();
@@ -432,7 +444,7 @@ async function handleAgent(request, onProgress = () => {}) {
             response = await fetch("https://api.openai.com/v1/responses", {
               method: "POST",
               headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
-              signal: AbortSignal.timeout(Math.max(1000, requestDeadline - Date.now() - 10000)),
+              signal: AbortSignal.timeout(Math.max(1000, Math.min(35000, requestDeadline - Date.now() - 10000))),
               body: JSON.stringify({
                 model: openaiModel,
                 instructions: systemInstruction,
@@ -477,7 +489,7 @@ async function handleAgent(request, onProgress = () => {}) {
 
     async function askGeminiDirect() {
       const functionDeclarations = [declaration, ...writeDeclarations].map(({ type, name, description, parameters }) => ({ name, description, parameters: geminiSchema(parameters) }));
-      const models = [...new Set([geminiModel, "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])];
+      const models = [...new Set([geminiModel, "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])];
       let lastError;
       let lastStatus = 0;
       let anyKeyRejected = false;
@@ -502,7 +514,7 @@ async function handleAgent(request, onProgress = () => {}) {
               response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(selectedModel) + ":generateContent", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-                signal: AbortSignal.timeout(Math.max(1000, requestDeadline - Date.now() - 10000)),
+                signal: AbortSignal.timeout(Math.max(1000, Math.min(35000, requestDeadline - Date.now() - 10000))),
                 body: JSON.stringify({
                   systemInstruction: { parts: [{ text: systemInstruction }] },
                   contents: googleContents,
@@ -536,7 +548,10 @@ async function handleAgent(request, onProgress = () => {}) {
               keyRejected = true;
               break;
             }
-            if (!transient) throw new Error("Gemini recusou esta solicitação (HTTP " + response.status + ").");
+            if (!transient) {
+              if ([400, 404, 422].includes(response.status)) break;
+              throw new Error("Gemini recusou esta solicitação (HTTP " + response.status + ").");
+            }
             if (attempt === 0 && requestDeadline - Date.now() > 20000) {
               const backoffMs = Math.min(2500, 700 * (2 ** (attempt + modelIndex))) + Math.floor(Math.random() * 250);
               onProgress("Gemini está ocupado; aguardando um instante antes de tentar outra vez…");
