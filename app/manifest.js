@@ -4,7 +4,7 @@ export default function manifest() {
     name: "Arthur 3.0 · Mega Sul",
     short_name: "Arthur",
     description: "Sistema de gestão e assistente da Mega Sul",
-    start_url: "/financeiro",
+    start_url: "/agente",
     scope: "/",
     display: "standalone",
     background_color: "#10141d",
