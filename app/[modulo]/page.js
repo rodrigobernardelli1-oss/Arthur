@@ -12,6 +12,7 @@ export default function EmBreve() {
       <ArthurChat
         initialFolder="🎨 Conferência de Artes"
         lockFolder={true}
+        artMode={true}
         titulo="🎨 Conferência Arte"
         subtitulo="Envie a arte e os arquivos de referência. Arthur compara a REF, o gabarito, a OS e o arquivo final."
       />
