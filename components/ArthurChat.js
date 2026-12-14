@@ -31,6 +31,25 @@ function isArtworkProviderError(content) {
   return /^(Não consegui concluir:|Não consegui gerar o parecer|O provedor reserva)/i.test(String(content || "")) ||
     /to use free ai gateway credit|add a credit card|insufficient.*credit/i.test(String(content || ""));
 }
+function renderAssistantText(content) {
+  const lines = String(content || "").split("\n");
+  return lines.flatMap((line, lineIndex) => {
+    const headingMatch = line.match(/^\\s{0,3}#{1,6}\\s+(.*)$/);
+    const text = headingMatch ? headingMatch[1] : line;
+    const pieces = text.split(/(\\*\\*.+?\\*\\*)/g).filter((part) => part !== "");
+    const formatted = pieces.map((part, index) => {
+      const boldMatch = part.match(/^\\*\\*(.+)\\*\\*$/s);
+      return boldMatch
+        ? <strong key={`bold-${lineIndex}-${index}`}>{boldMatch[1]}</strong>
+        : <span key={`text-${lineIndex}-${index}`}>{part}</span>;
+    });
+    const contentLine = headingMatch
+      ? <strong className="formatted-heading" key={`heading-${lineIndex}`}>{formatted}</strong>
+      : formatted;
+    return lineIndex ? [<br key={`break-${lineIndex}`} />, contentLine] : [contentLine];
+  });
+}
+
 function artworkDisplayContent(content) {
   if (/to use free ai gateway credit|add a credit card/i.test(String(content || ""))) {
     return "Esta tentativa foi encaminhada ao provedor reserva da Vercel, que está pedindo cartão e créditos. Nenhum parecer foi gerado. O Arthur agora prioriza os modelos Gemini configurados; envie a arte novamente para refazer a conferência.";
@@ -353,7 +372,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
               return <div key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
-                <div>{artworkFailure ? artworkDisplayContent(message.content) : message.content}</div>{message.fileName && <div className="file-name">📎 {message.fileName}</div>}
+                <div>{message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.fileName && <div className="file-name">📎 {message.fileName}</div>}
               </div>;
             })}
             {(busy || switching) && <div className="working" aria-live="polite"><span className="spinner" />{switching ? "Abrindo conversa…" : progress || "Arthur está trabalhando…"}</div>}
