@@ -30,3 +30,22 @@ td{color:#e1e1e6;font-size:12.5px}
 .login input{width:100%;margin-bottom:10px}.login button{width:100%;padding:10px;background:#ececf0;color:#18191d;border:0;border-radius:8px;cursor:pointer;font-weight:600}
 .erro{color:#ff8c8c;margin-top:8px}
 @media(max-width:760px){.shell{display:block}.menu{position:sticky;top:0;z-index:5;width:100%;display:flex;align-items:center;gap:3px;overflow-x:auto;white-space:nowrap;padding:8px;border-right:0;border-bottom:1px solid #24252b}.menu h1{margin:0 10px 0 3px;flex:none}.menu a{display:inline-block;margin:0;padding:8px;flex:none}.menu button{margin:0 4px;flex:none}.main{padding:16px 12px}.main h2{font-size:21px}}
+
+
+:root[data-theme="light"]{color-scheme:light;--app-bg:#f5f6f8;--panel:#fff;--panel-soft:#f0f1f4;--border:#e0e2e7;--text:#202127;--muted:#666873;--accent:#282a31}
+html[data-theme="light"] body{background:var(--app-bg);color:var(--text)}
+html[data-theme="light"] .menu{background:#fff;border-color:#e0e2e7}
+html[data-theme="light"] .menu h1{color:#22232a}
+html[data-theme="light"] .menu a{color:#545660}
+html[data-theme="light"] .menu a:hover,html[data-theme="light"] .menu a.on{background:#eceef2;color:#202127}
+html[data-theme="light"] .menu button{border-color:#d9dbe1;color:#555761}
+html[data-theme="light"] input,html[data-theme="light"] select{background:#fff;color:#202127;border-color:#d9dbe1}
+html[data-theme="light"] .wrap{background:#fff;border-color:#e0e2e7}
+html[data-theme="light"] th{background:#f1f2f5;color:#373942}
+html[data-theme="light"] td{color:#34363e;border-color:#eceef1}
+html[data-theme="light"] .login{background:#fff;border-color:#e0e2e7}
+html[data-theme="light"] .login button{background:#202127;color:#fff}
+html[data-theme="light"] .aviso{background:#fff7df;border-color:#ead58d;color:#705500}
+html[data-theme="light"] .settings-alert.success{background:#e9f7ee;color:#286341;border-color:#c5e6d0}
+html[data-theme="light"] .settings-alert.error,html[data-theme="light"] .inline-error{background:#fff0f0;color:#8a3434;border-color:#eccaca}
+@media(max-width:760px){html[data-theme="light"] .menu{border-color:#e0e2e7}}
