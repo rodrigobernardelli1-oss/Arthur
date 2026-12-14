@@ -51,10 +51,10 @@ function parseMarkdownTable(lines, start) {
 function parseBrazilNumber(value) {
   let raw = String(value || "").trim();
   if (!raw) return null;
-  const negative = /^\\(.*\\)$/.test(raw);
-  raw = raw.replace(/[R$%\\s]/gi, "").replace(/[()]/g, "").replace(/[^\\d,.-]/g, "");
-  if (!raw || !/\\d/.test(raw)) return null;
-  if (raw.includes(",")) raw = raw.replace(/\\./g, "").replace(",", ".");
+  const negative = /^\(.*\)$/.test(raw);
+  raw = raw.replace(/[R$%\s]/gi, "").replace(/[()]/g, "").replace(/[^\d,.-]/g, "");
+  if (!raw || !/\d/.test(raw)) return null;
+  if (raw.includes(",")) raw = raw.replace(/\./g, "").replace(",", ".");
   else raw = raw.replace(/,/g, "");
   const number = Number(raw);
   if (!Number.isFinite(number)) return null;
@@ -63,7 +63,7 @@ function parseBrazilNumber(value) {
 
 function MarkdownTable({ headers, rows, chartRequested }) {
   const candidateColumns = headers.map((header, index) => ({ header, index })).filter(({ header, index }) =>
-    index > 0 && !/\\b(id|os|documento|nota|nf|boleto|parcela|c[oó]digo|refer[eê]ncia)\\b/i.test(header)
+    index > 0 && !/\b(id|os|documento|nota|nf|boleto|parcela|c[oó]digo|refer[eê]ncia)\b/i.test(header)
   );
   const numericColumns = chartRequested ? candidateColumns.map((column) => ({
     ...column,
@@ -112,7 +112,7 @@ function MarkdownTable({ headers, rows, chartRequested }) {
 }
 
 function renderAssistantText(content, chartRequested = false) {
-  const lines = String(content || "").split("\\n");
+  const lines = String(content || "").split("\n");
   const rendered = [];
   for (let index = 0; index < lines.length; index++) {
     const table = parseMarkdownTable(lines, index);
@@ -121,7 +121,7 @@ function renderAssistantText(content, chartRequested = false) {
       index = table.end - 1;
       continue;
     }
-    const heading = lines[index].match(/^\\s{0,3}#{1,6}\\s+(.*)$/);
+    const heading = lines[index].match(/^\s{0,3}#{1,6}\s+(.*)$/);
     const text = heading ? heading[1] : lines[index];
     if (index > 0) rendered.push(<br key={"break-" + index} />);
     rendered.push(heading
