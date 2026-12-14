@@ -52,7 +52,7 @@ html[data-theme="light"] .settings-alert.error,html[data-theme="light"] .inline-
 
 .mobile-compact-main{min-height:0}
 @media(max-width:760px){
-  .mobile-compact-main{height:calc(100dvh - 52px);min-height:0;padding:6px 8px max(6px,env(safe-area-inset-bottom));overflow:hidden;display:flex;flex-direction:column}
+  .mobile-chat-shell{height:100dvh;min-height:100dvh;overflow:hidden;display:block}\n  .mobile-chat-shell>.menu{display:none}\n  .mobile-compact-main{height:100dvh;min-height:0;padding:6px 8px max(6px,env(safe-area-inset-bottom));overflow:hidden;display:flex;flex-direction:column}
   .mobile-compact-main>h2,.mobile-compact-main>.sub{display:none}
   .mobile-compact-main>.agent-layout{height:100%;min-height:0;max-height:none;flex:1}
 }
