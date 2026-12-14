@@ -45,7 +45,6 @@ function artworkDisplayContent(content) {
   return content;
 }
 export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "" }) {
-  const initialMessage = null;
   const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [text, setText] = useState("");
