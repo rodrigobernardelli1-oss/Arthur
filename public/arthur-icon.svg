@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Arthur 3.0</title>
+  <rect width="512" height="512" fill="#10141d"/>
+  <path fill="#f7f8fb" fill-rule="evenodd" d="M256 64 466 448H359L256 250 153 448H46L256 64ZM256 213 384 428H128L256 213Z"/>
+  <path d="M49 447C117 382 190 338 286 311" fill="none" stroke="#2fe0ae" stroke-width="18" stroke-linecap="round"/>
+  <circle cx="309" cy="305" r="28" fill="#10141d"/>
+  <circle cx="309" cy="305" r="20" fill="#2fe0ae"/>
+</svg>
