@@ -297,7 +297,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       });
       const result = await readAgentStream(response);
       setMessages((old) => [...old, { role: "assistant", content: result.answer || "Não recebi uma resposta." }]);
-      if (result.historySaved === false) setHistoryWarning("A resposta chegou, mas o histórico não foi salvo. Confira se a migração do Supabase foi executada.");
+      if (result.historySaved === false) setHistoryWarning(artMode ? "O parecer chegou, mas não foi gravado no histórico compartilhado. Execute a migração 04_arthur_conferencias_arte.sql no Supabase e tente novamente." : "A resposta chegou, mas o histórico não foi salvo. Confira se a migração do Supabase foi executada.");
       setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item).sort((a, b) => b.atualizado_em.localeCompare(a.atualizado_em)));
     } catch (e) {
       const failureMessage = e.name === "TimeoutError" || e.name === "AbortError"
