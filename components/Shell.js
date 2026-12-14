@@ -20,7 +20,7 @@ export default function Shell({ titulo, sub, children }) {
         {MODULOS.map(([k, n]) => (<a key={k} href={"/" + k} className={path === "/" + k ? "on" : ""}>{n}</a>))}
         <button onClick={async () => { await supabase.auth.signOut(); window.location.href = "/login"; }}>Sair</button>
       </nav>
-      <main className="main"><h2>{titulo}</h2><p className="sub">{sub}</p>{children}</main>
+      <main className="main"><h2>{titulo}</h2>{sub ? <p className="sub">{sub}</p> : null}{children}</main>
     </div>
   );
 }
