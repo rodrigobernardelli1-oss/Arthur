@@ -92,7 +92,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setSelectedFolder(list.find((item) => item.id === selectedId)?.pasta || (lockFolder ? initialFolder : FOLDERS[0]));
     window.localStorage.setItem(storageKey, selectedId);
     await loadConversationMessages(selectedId);
-  }, [initialFolder, initialMessage, loadConversationMessages, lockFolder, storageKey]);
+  }, [initialFolder, loadConversationMessages, lockFolder, storageKey]);
 
   useEffect(() => {
     let active = true;
