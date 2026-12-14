@@ -152,6 +152,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [selectedFolder, setSelectedFolder] = useState(initialFolder);
   const [editingId, setEditingId] = useState("");
   const [editingTitle, setEditingTitle] = useState("");
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
   const storageKey = lockFolder ? `arthur-conversa-id:${initialFolder}` : "arthur-conversa-id";
@@ -219,6 +220,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setConversations((old) => [{ id, titulo: "Nova conversa", pasta: folderName, criado_em: createdAt, atualizado_em: createdAt }, ...old]);
     setSelectedFolder(folderName);
     setConversationId(id); window.localStorage.setItem(storageKey, id);
+    setMobileSidebarOpen(false);
     setMessages([]); setText(""); setFiles([]);
     if (fileRef.current) fileRef.current.value = "";
   }
@@ -229,6 +231,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     try {
       await loadConversationMessages(id);
       setConversationId(id); window.localStorage.setItem(storageKey, id);
+      setMobileSidebarOpen(false);
       setSelectedFolder(conversations.find((item) => item.id === id)?.pasta || (lockFolder ? initialFolder : FOLDERS[0]));
       setText(""); setFiles([]); if (fileRef.current) fileRef.current.value = "";
     } catch (e) { setError(`Não consegui abrir esse chat: ${e.message}`); }
@@ -238,7 +241,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   async function chooseFolder(folderName) {
     if (lockFolder) return;
     setSelectedFolder(folderName);
-    if (folderName === ALL_FOLDERS) return;
+    if (folderName === ALL_FOLDERS) { setMobileSidebarOpen(false); return; }
     const latest = conversations.find((item) => (item.pasta || FOLDERS[0]) === folderName);
     if (latest) await openConversation(latest.id);
     else await createConversation(folderName);
@@ -396,7 +399,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   return (
     <Shell titulo={titulo} sub={subtitulo}>
       <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
-        <aside className="chat-sidebar">
+        {mobileSidebarOpen ? <button type="button" className="mobile-sidebar-overlay" aria-label="Fechar histórico" onClick={() => setMobileSidebarOpen(false)} /> : null}
+        <aside className={"chat-sidebar " + (mobileSidebarOpen ? "mobile-visible" : "")}>
           <button type="button" className={"new-chat " + (artMode ? "art-new-chat" : "")} onClick={createConversation} disabled={busy || switching}>{artMode ? "＋ Nova conferência" : "＋ Nova conversa"}</button>
           {!lockFolder ? <><div className="chat-list-label">Pastas</div>
           <div className="folder-list">
@@ -418,6 +422,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           </div>
         </aside>
         <section className={"chat-panel " + (artMode ? "art-panel" : "")}>
+          <div className="mobile-chat-bar">
+            <button type="button" className="mobile-history-button" onClick={() => setMobileSidebarOpen(true)} aria-label="Abrir histórico de conversas"><span aria-hidden="true">☰</span><span>Conversas</span></button>
+            <span className="mobile-chat-current">{artMode ? "Conferência de Artes" : selectedFolder}</span>
+            <button type="button" className="mobile-new-chat" onClick={() => createConversation()} disabled={busy || switching} aria-label={artMode ? "Nova conferência" : "Nova conversa"}>＋</button>
+          </div>
           {artMode && <div className="art-overview">
             <div className="art-overview-heading"><span className="art-icon">✦</span><div><strong>Bancada de Conferência Mega Sul</strong><small>Envie até 3 arquivos para uma revisão técnica comparativa.</small></div></div>
             <div className="art-steps"><span><b>1</b> Arquivos e REF</span><i></i><span><b>2</b> Faca, medidas e impressão</span><i></i><span><b>3</b> Parecer final</span></div>
@@ -528,7 +537,54 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         .art-panel .message-list{gap:14px}
         .agent-layout button:focus-visible,.agent-layout input:focus-visible,.agent-layout textarea:focus-visible,.attach-button:focus-visible{outline:2px solid #9a9ca8;outline-offset:2px}
         @media(max-width:900px){.agent-layout{grid-template-columns:220px minmax(0,1fr);gap:9px}}
-        @media(max-width:760px){.agent-layout{grid-template-columns:1fr;grid-template-rows:190px minmax(340px,1fr);height:calc(100vh - 138px);min-height:520px}.chat-sidebar{padding:8px}.folder-list,.chat-list{flex-direction:row;overflow-x:auto;overflow-y:hidden;max-height:none}.folder-item{min-width:max-content}.chat-row{min-width:160px;max-width:230px}.chat-list-label{margin:8px 4px 5px}.bubble{max-width:96%}.user-bubble{max-width:88%}.composer-actions input{max-width:68%}.art-steps{align-items:flex-start;flex-direction:column;gap:7px}.art-steps i{display:none}.art-legend{gap:8px 12px}.legend-title{width:100%}.art-report,.art-failure{max-width:100%}}
+        @media(max-width:760px){
+          .agent-layout{position:relative;display:block;width:100%;height:calc(100dvh - 150px);min-height:360px;max-height:calc(100dvh - 125px);grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);gap:0;overflow:visible}
+          .chat-sidebar{display:none;position:fixed;left:8px;top:max(58px,env(safe-area-inset-top));bottom:max(10px,env(safe-area-inset-bottom));width:min(88vw,320px);max-height:none;height:auto;padding:10px;z-index:41;border-radius:13px;box-shadow:0 18px 50px #0008}
+          .chat-sidebar.mobile-visible{display:flex}
+          .mobile-sidebar-overlay{display:block;position:fixed;inset:0;z-index:40;border:0;background:#0008;backdrop-filter:blur(2px)}
+          .chat-panel{width:100%;height:100%;min-width:0;border-radius:12px}
+          .mobile-chat-bar{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 9px;border-bottom:1px solid #282a31;background:#111318}
+          .mobile-chat-bar button{height:31px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #34363e;border-radius:8px;background:#191a20;color:#e5e5e9;padding:0 9px;font-size:11px}
+          .mobile-chat-bar .mobile-history-button{flex:none}
+          .mobile-chat-bar .mobile-chat-current{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a5a6ae;font-size:10.5px}
+          .mobile-chat-bar .mobile-new-chat{width:32px;padding:0;font-size:19px}
+          .message-list{min-height:0;padding:12px 11px;gap:12px;overscroll-behavior:contain}
+          .bubble{width:100%;max-width:100%;font-size:13.5px;line-height:1.62;padding:5px 0}
+          .assistant-bubble{width:100%;max-width:100%;align-self:stretch}
+          .user-bubble{width:auto;max-width:91%;align-self:flex-end;padding:9px 12px;border-radius:16px}
+          .working{width:100%;font-size:11.5px}
+          .composer{flex:none;padding:8px 9px calc(8px + env(safe-area-inset-bottom));}
+          .composer textarea{width:100%;min-height:62px;max-height:132px;resize:vertical;padding:11px 12px;border-radius:14px;font-size:16px;line-height:1.45}
+          .composer-actions{display:flex;flex-wrap:nowrap;gap:7px;align-items:center;margin-top:7px}
+          .attach-button{min-width:0;max-width:calc(100% - 88px);height:34px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:7px 9px;font-size:10.5px}
+          .send-button{flex:none;min-width:70px;height:34px;padding:7px 11px;font-size:11px}
+          .composer-actions input{display:none}
+          .footer-note{font-size:9.5px;line-height:1.35;margin-top:6px;overflow-wrap:anywhere}
+          .attached-files{max-height:78px;overflow-y:auto;margin-bottom:6px}
+          .attached-file{max-width:100%;font-size:10px}
+          .art-overview{padding:9px 10px}
+          .art-overview-heading{gap:8px}
+          .art-icon{width:28px;height:28px;font-size:17px}
+          .art-overview-heading strong{font-size:11.5px}
+          .art-overview-heading small{font-size:9.5px}
+          .art-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:9px 0;font-size:8.5px;line-height:1.3}
+          .art-steps span{white-space:normal;align-items:flex-start;gap:4px}
+          .art-steps b{width:16px;height:16px;flex:none}
+          .art-steps i{display:none}
+          .art-legend{gap:5px 8px;padding-top:7px;font-size:8.5px}
+          .legend-title{width:100%;font-size:8px}
+          .art-report,.art-failure{width:100%;max-width:100%;padding:11px;border-radius:11px}
+          .report-heading{gap:5px;margin-bottom:7px;padding-bottom:7px}
+          .report-heading strong{font-size:9px}
+          .report-heading small{font-size:9px}
+          .visual-block{width:100%;min-width:0}
+          .bar-chart-card{padding:10px}
+          .table-wrap{max-width:100%}
+          .assistant-table{font-size:10px}
+          .assistant-table th,.assistant-table td{padding:7px 8px;min-width:70px}
+          .assistant-table th:first-child,.assistant-table td:first-child{min-width:92px}
+          .chart-scroll{max-width:100%}
+        }
 
 
         :global(html[data-theme="light"]) .chat-sidebar,:global(html[data-theme="light"]) .chat-panel{background:#fff;border-color:#e2e4e8;color:#24252b}
