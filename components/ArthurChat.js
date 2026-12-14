@@ -47,6 +47,7 @@ function artworkDisplayContent(content) {
 export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "" }) {
   const [messages, setMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
+  const [customFolders, setCustomFolders] = useState([]);
   const [text, setText] = useState("");
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -76,6 +77,9 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       .select("id,titulo,pasta,criado_em,atualizado_em").order("atualizado_em", { ascending: false }).limit(1000);
     if (listError) throw listError;
     const list = data || [];
+    const { data: moduleRows, error: modulesError } = await supabase.from("arthur_modulos").select("nome,icone").order("nome").limit(100);
+    const extraFolders = modulesError ? [] : (moduleRows || []).map((item) => `${item.icone || "📁"} ${item.nome}`);
+    setCustomFolders(extraFolders);
     setConversations(list);
     let selectedId = preferredId || window.localStorage.getItem(storageKey);
     if (lockFolder && !list.some((item) => item.id === selectedId && (item.pasta || FOLDERS[0]) === initialFolder)) selectedId = "";
@@ -304,7 +308,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           {!lockFolder ? <><div className="chat-list-label">Pastas</div>
           <div className="folder-list">
             <button type="button" className={`folder-item ${selectedFolder === ALL_FOLDERS ? "active" : ""}`} onClick={() => chooseFolder(ALL_FOLDERS)} disabled={busy || switching}>Todas as pastas</button>
-            {FOLDERS.map((folderName) => <button key={folderName} type="button" className={`folder-item ${selectedFolder === folderName ? "active" : ""}`} onClick={() => chooseFolder(folderName)} disabled={busy || switching}>{folderName}</button>)}
+            {[...FOLDERS, ...customFolders].map((folderName) => <button key={folderName} type="button" className={`folder-item ${selectedFolder === folderName ? "active" : ""}`} onClick={() => chooseFolder(folderName)} disabled={busy || switching}>{folderName}</button>)}
           </div></> : <div className="chat-list-label">Histórico de conferências</div>}
           {!lockFolder && <div className="chat-list-label">Seus chats</div>}
           <div className="chat-list">
