@@ -34,11 +34,11 @@ function isArtworkProviderError(content) {
 function renderAssistantText(content) {
   const lines = String(content || "").split("\n");
   return lines.flatMap((line, lineIndex) => {
-    const headingMatch = line.match(/^\\s{0,3}#{1,6}\\s+(.*)$/);
+    const headingMatch = line.match(/^\s{0,3}#{1,6}\s+(.*)$/);
     const text = headingMatch ? headingMatch[1] : line;
-    const pieces = text.split(/(\\*\\*.+?\\*\\*)/g).filter((part) => part !== "");
+    const pieces = text.split(/(\*\*.+?\*\*)/g).filter((part) => part !== "");
     const formatted = pieces.map((part, index) => {
-      const boldMatch = part.match(/^\\*\\*(.+)\\*\\*$/s);
+      const boldMatch = part.match(/^\*\*(.+)\*\*$/s);
       return boldMatch
         ? <strong key={`bold-${lineIndex}-${index}`}>{boldMatch[1]}</strong>
         : <span key={`text-${lineIndex}-${index}`}>{part}</span>;
