@@ -542,6 +542,14 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         .art-panel .message-list{gap:14px}
         .agent-layout button:focus-visible,.agent-layout input:focus-visible,.agent-layout textarea:focus-visible,.attach-button:focus-visible{outline:2px solid #9a9ca8;outline-offset:2px}
         .mobile-chat-bar,.mobile-sidebar-overlay{display:none}
+        .mobile-module-menu,.mobile-empty-state{display:none}
+        .mobile-picker-wrap{position:relative;flex:1;min-width:0;display:flex;justify-content:center}
+        .mobile-module-picker{max-width:min(62vw,300px);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .mobile-module-option{width:100%;display:block;text-align:left;padding:11px 12px;border:0;border-radius:8px;background:transparent;color:#e8e8ec;font-size:13px}
+        .mobile-module-option:hover,.mobile-module-option.selected{background:#24252b}
+        .mobile-module-option.new-option{border-bottom:1px solid #34363e;border-radius:0;margin-bottom:5px;color:#b5e7db}
+        .empty-mark{width:42px;height:42px;display:grid;place-items:center;border-radius:14px;background:#1c2927;color:#a8ebd7;font-size:25px;font-weight:650}
+        @media(max-width:900px){.agent-layout{grid-template-columns:220px minmax(0,1fr);gap:9px}}
         @media(max-width:900px){.agent-layout{grid-template-columns:220px minmax(0,1fr);gap:9px}}
         @media(max-width:760px){
           .agent-layout{position:relative;display:block;width:100%;height:calc(100dvh - 150px);min-height:360px;max-height:calc(100dvh - 125px);grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);gap:0;overflow:visible}
@@ -552,7 +560,24 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           .mobile-chat-bar{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 9px;border-bottom:1px solid #282a31;background:#111318}
           .mobile-chat-bar button{height:31px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #34363e;border-radius:8px;background:#191a20;color:#e5e5e9;padding:0 9px;font-size:11px}
           .mobile-chat-bar .mobile-history-button{flex:none}
-          .mobile-chat-bar .mobile-chat-current{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a5a6ae;font-size:10.5px}
+          .mobile-chat-bar .mobile-history-button{width:34px;padding:0;font-size:17px;border:0;background:transparent}
+          .mobile-picker-wrap{flex:1;display:flex;justify-content:center;min-width:0}
+          .mobile-chat-bar .mobile-module-picker{max-width:min(60vw,300px);height:34px;display:flex;gap:7px;align-items:center;justify-content:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:transparent;border:0;color:var(--text);font-size:13px;font-weight:600;padding:0 8px}
+          .mobile-chat-bar .mobile-module-picker span{color:var(--muted);font-size:16px}
+          .mobile-module-menu{display:block;position:absolute;top:calc(100% + 7px);left:50%;transform:translateX(-50%);width:min(88vw,340px);max-height:min(60dvh,430px);overflow:auto;z-index:60;padding:7px;background:#17181e;border:1px solid #383a42;border-radius:14px;box-shadow:0 18px 52px #0009}
+          .mobile-module-option{padding:11px 12px;border-radius:9px;color:#ececf1;text-align:left;font-size:13px}
+          .mobile-module-option:hover,.mobile-module-option.selected{background:#24252b}
+          .mobile-module-option.new-option{border-bottom:1px solid #34363e;border-radius:0;margin-bottom:5px;color:#b5e7db}
+          .mobile-empty-state{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;text-align:center;color:var(--text);padding:20px}
+          .mobile-empty-state strong{font-size:20px;font-weight:600;letter-spacing:-.02em}
+          .mobile-empty-state>span{color:var(--muted);font-size:13px}
+          .empty-mark{width:46px;height:46px;display:grid;place-items:center;border-radius:15px;background:#1c2927;color:#a8ebd7;font-size:27px;font-weight:650;margin-bottom:3px}
+          .empty-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:10px}
+          .empty-actions button{min-height:40px;padding:0 14px;border:1px solid #34363e;border-radius:999px;background:#191a20;color:#e6e6ea;font-size:12px}
+          .message-list{min-height:0;padding:18px 14px;gap:16px;overscroll-behavior:contain}
+          .bubble{font-size:15px;line-height:1.7}
+          .user-bubble{max-width:90%;padding:10px 14px}
+          .footer-note{font-size:9px;line-height:1.3}
           .mobile-chat-bar .mobile-new-chat{width:32px;padding:0;font-size:19px}
           .message-list{min-height:0;padding:12px 11px;gap:12px;overscroll-behavior:contain}
           .bubble{width:100%;max-width:100%;font-size:13.5px;line-height:1.62;padding:5px 0}
@@ -617,6 +642,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         :global(html[data-theme="light"]) .mobile-chat-bar{background:#fff;border-color:#e2e4e8}
         :global(html[data-theme="light"]) .mobile-chat-bar button{background:#f5f6f8;color:#34363e;border-color:#dfe1e6}
         :global(html[data-theme="light"]) .mobile-chat-current{color:#666873}
+        :global(html[data-theme="light"]) .mobile-module-menu{background:#fff;border-color:#e1e3e8;box-shadow:0 18px 52px #0002}
+        :global(html[data-theme="light"]) .mobile-module-option{color:#292a30}
+        :global(html[data-theme="light"]) .mobile-module-option:hover,:global(html[data-theme="light"]) .mobile-module-option.selected{background:#f0f1f4}
+        :global(html[data-theme="light"]) .mobile-module-option.new-option{border-color:#e1e3e8;color:#25634f}
+        :global(html[data-theme="light"]) .empty-actions button{background:#fff;color:#292a30;border-color:#dfe1e6}
+        :global(html[data-theme="light"]) .empty-mark{background:#e5f5ef;color:#26735b}
 
 
         .visual-block{align-self:center;width:100%;max-width:100%;display:flex;flex-direction:column;gap:10px;margin:8px 0 12px}
