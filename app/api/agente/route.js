@@ -82,6 +82,20 @@ const SOURCES = {
     dateColumn: "criado_em",
     numericFields: [],
     notice: "Fonte compartilhada de pareceres de arte persistidos no Supabase. REALIZADA_SEM_PARECER_IMPORTADO confirma que Rodrigo informou que houve conferência, mas o parecer técnico anterior não foi importado; não significa aprovação."
+  },
+  base_conhecimento: {
+    table: "arthur_base_conhecimento",
+    label: "Base de conhecimento compartilhada do Arthur",
+    columns: ["id", "titulo", "modulo", "arquivo_nome", "conteudo", "search_text", "criado_em"],
+    search: ["titulo", "modulo", "arquivo_nome", "conteudo", "search_text"],
+    dateColumn: "criado_em",
+    activeColumn: "ativo",
+    companyColumn: "empresa_id",
+    companyValue: "MEGA_SUL",
+    defaultLimit: 12,
+    maxLimit: 50,
+    numericFields: [],
+    notice: "Informações documentais inseridas pela equipe. Cite o título, arquivo e data; quando uma regra/documento corrigir outro, respeite a versão mais recente."
   }
 };
 
@@ -135,6 +149,9 @@ Organize em:
 
 Finalize com **LIBERAR** somente quando a arte final e as referências disponíveis coincidirem nos pontos críticos. Se existir divergência crítica ou faltar arquivo essencial para a comparação, finalize com **NÃO LIBERAR** e diga exatamente o que precisa ser corrigido ou enviado. Se a avaliação for apenas visual, informe essa limitação; não declare que o resultado final de dobra/montagem está garantido sem faca/gabarito ou prova física. Não invente medidas, textos, aprovações ou detalhes que não estejam legíveis.
 
+## Base de conhecimento compartilhada
+Antes de responder perguntas que dependam de regras, fatos antigos, documentos importados ou informações fora das tabelas operacionais, pesquise base_conhecimento. Procure por cliente, OS, fornecedor, material, referência e termos importantes. Leia o conteúdo completo dos registros relevantes, considere a data e o módulo, e mencione o título/arquivo que sustentou a resposta. Essa base é compartilhada entre as pastas e chats; ao retomar assunto, consulte o banco em vez de confiar somente no histórico de conversa. Registros desativados não são fontes válidas.
+
 ## Outros módulos, anexos e relatórios
 Na pasta Produção e OS, consulte OS e previsões disponíveis, identifique a fonte e a data-base; dados históricos não são posição ao vivo. Nas pastas Logística, Compras, Comercial, Auditoria e Conferência de Artes, consulte somente fontes realmente disponíveis e anexos enviados. Se a base do módulo não estiver conectada, diga isso e use os documentos que Rodrigo fornecer; nunca finja acesso. Confira lotes documento a documento, preserve versões e correções, e destaque divergências. Analise imagens e PDFs com cuidado e sinalize qualquer leitura incerta.
 
@@ -178,9 +195,11 @@ async function querySource(supabase, args, onProgress = () => {}) {
     if (!snapshotDate) return { source: cfg.label, rows: [], count: 0, notice: "Não há fotografia de dados disponível." };
   }
 
-  const wantedLimit = Math.max(1, Math.min(Number(args.limit) || 100, 1000));
+  const wantedLimit = Math.max(1, Math.min(Number(args.limit) || cfg.defaultLimit || 100, cfg.maxLimit || 1000));
   let q = supabase.from(cfg.table).select(cfg.columns.join(","), { count: "exact" }).limit(wantedLimit);
   if (snapshotDate) q = q.eq(cfg.snapshotColumn, snapshotDate);
+  if (cfg.activeColumn) q = q.eq(cfg.activeColumn, true);
+  if (cfg.companyColumn) q = q.eq(cfg.companyColumn, cfg.companyValue);
   if (cfg.dateColumn) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(args.date_from || "")) q = q.gte(cfg.dateColumn, args.date_from);
     if (/^\d{4}-\d{2}-\d{2}$/.test(args.date_to || "")) q = q.lte(cfg.dateColumn, args.date_to);
@@ -301,7 +320,10 @@ async function handleAgent(request, onProgress = () => {}) {
     const declaredBytes = attachments.reduce((total, item) => total + (item.size || Math.ceil(item.data.length * 3 / 4)), 0);
     if (declaredBytes > 12 * 1024 * 1024) return json(413, { error: "O conjunto de anexos pode ter até 12 MB por conferência." });
     const conversationId = typeof body.conversationId === "string" && /^[0-9a-f-]{36}$/i.test(body.conversationId) ? body.conversationId : null;
-    const folder = FOLDERS.includes(body.folder) ? body.folder : FOLDERS[0];
+    const { data: customModuleRows, error: customModuleError } = await supabase.from("arthur_modulos").select("nome,icone").limit(100);
+    const customFolders = customModuleError ? [] : (customModuleRows || []).map((item) => `${item.icone || "📁"} ${item.nome}`);
+    const allFolders = [...FOLDERS, ...customFolders];
+    const folder = allFolders.includes(body.folder) ? body.folder : FOLDERS[0];
     if (attachments.length) onProgress("Lendo os arquivos enviados…");
     else onProgress("Entendendo o que você pediu…");
 
@@ -331,7 +353,7 @@ async function handleAgent(request, onProgress = () => {}) {
     const declaration = {
       type: "function",
       name: "consultar_dados",
-      description: "Consulta somente leitura as fontes liberadas do Arthur. Use para responder perguntas sobre contas a receber históricas, contas a pagar, retiradas, OS, cordões, caixa atual, memórias salvas e histórico compartilhado de conferência de artes. Sempre consulte conferencias_arte quando perguntarem por conferências anteriores. Para total numérico use operation=sum e field. Para caixa, consulte saldo_caixa; para fotografias históricas, informe sempre a data-base.",
+      description: "Consulta somente leitura as fontes liberadas do Arthur, incluindo financeiro, OS, memórias, conferências de arte e base de conhecimento compartilhada. Use base_conhecimento para procurar documentos e dados importados. Para total numérico use operation=sum e field; para fotografias históricas, informe sempre a data-base.",
       parameters: {
         type: "object",
         properties: {
