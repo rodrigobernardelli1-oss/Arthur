@@ -73,6 +73,15 @@ const SOURCES = {
     columns: ["id", "categoria", "chave", "conteudo", "fonte", "ativo", "atualizado_em"],
     search: ["categoria", "chave", "conteudo", "fonte"],
     numericFields: []
+  },
+  conferencias_arte: {
+    table: "arthur_conferencias_arte",
+    label: "Histórico compartilhado de Conferência de Artes",
+    columns: ["id", "cliente", "referencia", "ordem_servico", "produto", "arquivos", "status", "resultado", "search_text", "data_conferencia", "criado_em", "origem"],
+    search: ["cliente", "referencia", "ordem_servico", "produto", "status", "resultado", "search_text"],
+    dateColumn: "criado_em",
+    numericFields: [],
+    notice: "Fonte compartilhada de pareceres de arte persistidos no Supabase. REALIZADA_SEM_PARECER_IMPORTADO confirma que Rodrigo informou que houve conferência, mas o parecer técnico anterior não foi importado; não significa aprovação."
   }
 };
 
@@ -95,7 +104,9 @@ Para consultas sobre dados, monte a resposta nesta ordem:
 Ao recomendar uma decisão, dê uma recomendação clara e explique por que ela atende ao objetivo. Mostre alternativas e consequências quando elas mudarem a decisão. Separe fatos confirmados, previsões e estimativas. Nunca transforme estimativa em certeza. Se encontrar apenas parte dos dados, entregue a parte conferida, nomeie as fontes consultadas e explique o que falta; não devolva apenas a mensagem de ausência sem dizer onde procurou. Use tabela para vários registros e preserve todos os itens quando Rodrigo pedir relação completa. Não invente cadastros, pagamentos, saldos, aprovações, arquivos ou resultados de ferramentas. Faça uma pergunta objetiva somente quando a resposta mudar o resultado e não puder ser encontrada nas fontes.
 
 ## Fonte e continuidade
-Antes de responder sobre o sistema, consulte as tabelas e arquivos disponíveis por meio de consultar_dados. Use histórico recente, memórias persistentes e correções para entender referências e retomar assuntos; não peça novamente o que já está registrado. Dê prioridade à correção explícita mais recente. Se comprovante, relatório e orientação divergirem, mostre a diferença e o que precisa ser conferido. Preserve nomes, números, valores, datas e identificadores; não invente dados nem omita registros relevantes. Se uma consulta falhar ou retornar parte dos registros, explique isso claramente. Só diga registrado, baixado, atualizado ou salvo depois da confirmação do banco. Nunca apague lançamentos. Não afirme que executou pagamento bancário.
+O banco de dados compartilhado é a fonte operacional da verdade; o histórico do chat serve somente para continuidade e nunca prova, sozinho, que algo foi conferido, aprovado, pago, lançado ou alterado. Antes de responder sobre fatos do sistema, consulte as tabelas e arquivos disponíveis por meio de consultar_dados. Quando a pergunta mencionar conferência de arte, parecer, liberação, REF, cliente ou OS, consulte sempre conferencias_arte e cruze com ordens_producao quando houver cliente/OS. Procure por nomes e referências aproximadas, inclusive variações como “Vest Prado”. Diferencie “não encontrei registro no banco” de “não foi feito”; só afirme que não foi feito se uma fonte operacional confiável confirmar isso. Se houver registro histórico sem parecer importado, diga que a conferência foi informada como realizada, mas que o resultado técnico não está disponível, sem inferir aprovação ou liberação. Use histórico recente, memórias persistentes e correções para entender referências e retomar assuntos; não peça novamente o que já está registrado no banco. Dê prioridade à correção explícita mais recente. Se comprovante, relatório e orientação divergirem, mostre a diferença e o que precisa ser conferido. Preserve nomes, números, valores, datas e identificadores; não invente dados nem omita registros relevantes. Se uma consulta falhar ou retornar parte dos registros, explique isso claramente. Só diga registrado, baixado, atualizado ou salvo depois da confirmação do banco. Nunca apague lançamentos. Não afirme que executou pagamento bancário.
+
+Cada parecer técnico concluído na pasta Conferência de Artes, enviado com anexo, deve ser gravado no registro compartilhado da empresa pelo servidor. Se a gravação falhar, informe que o parecer não entrou no banco e não prometa que outros chats conseguirão recuperá-lo. Ao responder sobre a Vest Prado antes de importar o parecer antigo, use o registro de legado como confirmação de que Rodrigo informou que a arte foi conferida; deixe claro que o parecer original e a decisão de liberação não foram importados.
 
 ## Financeiro Mega Sul
 Confira antes de lançar ou baixar: cruze fornecedor, CNPJ, NF, boleto, nosso número, parcela, valor, vencimento e, para Pix, ID da transação. Mesmo valor e fornecedor podem ser títulos diferentes; preserve CNPJ, favorecido e identificadores. Reaproveite o título existente ao conciliar; se já estiver baixado, informe que já constava. Em baixa parcial, mostre original, baixas e saldo. Mantenha separadas competência, vencimento original, data prevista, data efetiva e data de recebimento da informação. Uma conta vencida num mês e paga no seguinte entra como saída no mês efetivo. Preserve exclusões e bloqueios; itens aguardando autorização ficam fora dos totais ativos.
@@ -320,7 +331,7 @@ async function handleAgent(request, onProgress = () => {}) {
     const declaration = {
       type: "function",
       name: "consultar_dados",
-      description: "Consulta somente leitura as fontes liberadas do Arthur. Use para responder perguntas sobre contas a receber históricas, contas a pagar, retiradas, OS, cordões, caixa atual e memórias salvas. Para total numérico use operation=sum e field. Para caixa, consulte saldo_caixa; para fotografias históricas, informe sempre a data-base.",
+      description: "Consulta somente leitura as fontes liberadas do Arthur. Use para responder perguntas sobre contas a receber históricas, contas a pagar, retiradas, OS, cordões, caixa atual, memórias salvas e histórico compartilhado de conferência de artes. Sempre consulte conferencias_arte quando perguntarem por conferências anteriores. Para total numérico use operation=sum e field. Para caixa, consulte saldo_caixa; para fotografias históricas, informe sempre a data-base.",
       parameters: {
         type: "object",
         properties: {
@@ -412,7 +423,40 @@ async function handleAgent(request, onProgress = () => {}) {
         { conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: answer }
       ], { onConflict: "request_id,papel", ignoreDuplicates: true });
       if (error) console.error("Histórico Arthur não salvo:", error.code, error.message);
-      return !error && !conversationError;
+
+      let artError = null;
+      if (folder === "🎨 Conferência de Artes" && attachments.length > 0) {
+        onProgress("Salvando o parecer no histórico compartilhado de artes…");
+        const combined = message + "\n" + answer + "\n" + attachments.map((item) => item.filename).join("\n");
+        const osMatch = combined.match(/\b(?:OS\s*[:#-]?\s*)?(\d{5,6})\b/i);
+        const cliente = /vest\s*prado/i.test(combined) ? "Vest Prado" : (combined.match(/(?:cliente|empresa)\s*[:\-]\s*([^\n,;]{2,100})/i)?.[1]?.trim() || null);
+        const referencia = combined.match(/\bREF(?:er[eê]ncia)?\s*[:#-]?\s*([A-Za-z0-9._-]{2,40})/i)?.[1] || null;
+        const normalizedAnswer = answer.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+        let status = "REVISAR";
+        const finalStatus = normalizedAnswer.match(/(?:^|\n)\s*(?:[🔴🟡🟢✅⚠️📋*#\s]*)(NAO\s+LIBERAR|LIBERAR|REVISAR)\b/m);
+        if (finalStatus) status = finalStatus[1].replace(/\s+/g, "_");
+        const { error: conferenceError } = await supabase.from("arthur_conferencias_arte").upsert({
+          empresa_id: "MEGA_SUL",
+          request_id: requestId,
+          conversa_id: conversationId,
+          cliente,
+          referencia,
+          ordem_servico: osMatch?.[1] || null,
+          produto: null,
+          arquivos: attachments.map(({ filename, mimeType, size, storagePath }) => ({ filename, mimeType, size, storagePath: storagePath || null })),
+          status,
+          resultado: answer.slice(0, 20000),
+          search_text: combined.slice(0, 30000),
+          data_conferencia: todaySaoPaulo(),
+          origem: "Agente Arthur · Conferência de Artes",
+          criado_por: authData.user.id
+        }, { onConflict: "empresa_id,request_id" });
+        if (conferenceError) {
+          artError = conferenceError;
+          console.error("Parecer não salvo no histórico compartilhado de artes:", conferenceError.code, conferenceError.message);
+        }
+      }
+      return !error && !conversationError && !artError;
     }
 
     async function askGateway() {
