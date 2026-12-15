@@ -131,6 +131,24 @@ function renderAssistantText(content, chartRequested = false) {
   return rendered;
 }
 
+function readableProgress(value) {
+  const message = String(value || "").trim().replace(/…$/, "");
+  if (/procurando registros em (.+)/i.test(message)) return `Buscando dados: ${message.match(/procurando registros em (.+)/i)[1]}`;
+  if (/lendo os arquivos enviados/i.test(message)) return "Lendo os arquivos anexados";
+  if (/separando arte final/i.test(message)) return "Separando arte, gabarito e referências";
+  if (/enviando arquivo (.+) para conferência segura/i.test(message)) return `Preparando arquivo ${message.match(/enviando arquivo (.+) para conferência segura/i)[1]}`;
+  if (/preparando (o arquivo|os arquivos)/i.test(message)) return "Preparando os anexos";
+  if (/entendendo (o que você pediu|sua solicitação)/i.test(message)) return "Entendendo seu pedido";
+  if (/conferindo sua sessão/i.test(message)) return "Preparando a consulta";
+  if (/buscando memórias relacionadas/i.test(message)) return "Buscando informações relacionadas";
+  if (/consultando o modelo de ia/i.test(message)) return "Preparando a análise";
+  if (/openai|gemini|provedor alternativo|próximo provedor|modelo principal|modelo.*ocupado|alta demanda|temporariamente indisponível/i.test(message)) return "Ajustando a rota de análise e tentando uma alternativa";
+  if (/conferindo os registros encontrados/i.test(message)) return "Conferindo os dados encontrados";
+  if (/salvando esta conversa/i.test(message)) return "Salvando esta conversa";
+  if (/salvando o parecer/i.test(message)) return "Salvando o parecer no histórico";
+  if (/iniciando consulta/i.test(message)) return "Iniciando a consulta";
+  return message || "Organizando a resposta";
+}
 function artworkDisplayContent(content) {
   if (/to use free ai gateway credit|add a credit card/i.test(String(content || ""))) {
     return "Esta tentativa foi encaminhada ao provedor reserva da Vercel, que está pedindo cartão e créditos. Nenhum parecer foi gerado. O Arthur agora prioriza os modelos Gemini configurados; envie a arte novamente para refazer a conferência.";
@@ -146,6 +164,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [busy, setBusy] = useState(false);
   const [switching, setSwitching] = useState(true);
   const [progress, setProgress] = useState("");
+  const [progressSteps, setProgressSteps] = useState([]);
+  const [progressOpen, setProgressOpen] = useState(false);
   const [error, setError] = useState("");
   const [historyWarning, setHistoryWarning] = useState("");
   const [conversationId, setConversationId] = useState("");
@@ -159,6 +179,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const storageKey = lockFolder ? `arthur-conversa-id:${initialFolder}` : "arthur-conversa-id";
 
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [messages, busy, progress]);
+
+  function reportProgress(message) {
+    const next = String(message || "Trabalhando nisso…");
+    setProgress(next);
+    setProgressSteps((old) => old[old.length - 1] === next ? old : [...old, next].slice(-10));
+  }
 
   const loadConversationMessages = useCallback(async (id) => {
     const { data, error: loadError } = await supabase.from("arthur_mensagens")
@@ -307,7 +333,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       for (const frame of frames) {
         const event = streamMessage(frame);
         if (!event) continue;
-        if (event.type === "progress") setProgress(event.message || "Trabalhando…");
+        if (event.type === "progress") reportProgress(event.message || "Trabalhando nisso…");
         if (event.type === "done") result = event;
       }
       if (done) break;
@@ -324,7 +350,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const upload = files;
     const fileNames = upload.map((item) => item.name).join(", ");
     const userMessage = { role: "user", content: prompt, fileName: fileNames || null };
-    setBusy(true); setProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
+    setBusy(true); setProgressSteps([]); setProgressOpen(false); reportProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
     const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo(s) anexado(s): ${m.fileName}]` : m.content }));
     setMessages((old) => [...old, userMessage]); setText("");
     setFiles([]); if (fileRef.current) fileRef.current.value = "";
@@ -344,7 +370,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       if (artMode) {
         for (let index = 0; index < upload.length; index++) {
           const item = upload[index];
-          setProgress(`Enviando arquivo ${index + 1} de ${upload.length} para conferência segura…`);
+          reportProgress(`Enviando arquivo ${index + 1} de ${upload.length} para conferência segura…`);
           const safeName = item.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "arquivo";
           const storagePath = `${userId}/${conversationId}/${requestId}-${index}-${safeName}`;
           const { error: storageError } = await supabase.storage.from("arthur-arte").upload(storagePath, item.raw, {
@@ -388,7 +414,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         const saved = await supabase.from("arthur_mensagens").upsert({ conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: failureMessage }, { onConflict: "request_id,papel", ignoreDuplicates: true });
         if (saved.error) setHistoryWarning("A resposta de erro não foi salva. Confira a migração do Supabase.");
       }
-    } finally { setBusy(false); setProgress(""); }
+    } finally { setBusy(false); setProgress(""); setProgressSteps([]); setProgressOpen(false); }
   }
 
   const visibleConversations = lockFolder
@@ -449,7 +475,14 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
                 <div>{message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.fileName && <div className="file-name">📎 {message.fileName}</div>}
               </div>;
             })}
-            {(busy || switching) && <div className="working" aria-live="polite"><span className="spinner" />{switching ? "Abrindo conversa…" : progress || "Arthur está trabalhando…"}</div>}
+            {(busy || switching) && <div className={`working ${progressOpen ? "expanded" : ""}`} aria-live="polite">
+              <span className="spinner" />
+              <div className="working-content">
+                <div className="working-topline"><strong>{switching ? "Abrindo conversa…" : "Arthur está trabalhando nisso…"}</strong>{busy && <button type="button" className="progress-toggle" onClick={() => setProgressOpen((open) => !open)} aria-expanded={progressOpen} aria-label={progressOpen ? "Ocultar etapas da consulta" : "Ver etapas da consulta"}><span>{progressOpen ? "Ocultar etapas" : "Ver etapas"}</span><span className="progress-chevron">{progressOpen ? "⌃" : "⌄"}</span></button>}</div>
+                {!switching && <span className="working-current">{readableProgress(progress) || "Organizando a resposta"}</span>}
+                {busy && progressOpen && <ol className="progress-details">{progressSteps.map((step, index) => <li className={index === progressSteps.length - 1 ? "step-current" : "step-done"} key={`${index}-${step}`}><span className="step-marker">{index === progressSteps.length - 1 ? <span className="step-pulse" /> : "✓"}</span><span>{readableProgress(step)}</span></li>)}</ol>}
+              </div>
+            </div>}
           </div>
           <div className={"composer " + (artMode ? "art-composer" : "")}>
             {files.length > 0 && <div className="attached-files">{files.map((item, index) => <div className="attached-file" key={item.name + "-" + index}>📎 {item.name}<span>{artMode ? (item.size / 1024 / 1024).toFixed(1) + " MB" : ""}</span><button type="button" onClick={() => removeFile(index)} disabled={busy || switching}>Remover</button></div>)}</div>}
@@ -492,7 +525,21 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         .assistant-bubble{align-self:center;width:min(820px,100%);background:transparent}
         .user-bubble{align-self:flex-end;max-width:min(720px,82%);background:#24252b;color:#f2f2f4;border:1px solid #303139;border-radius:18px;padding:11px 16px;line-height:1.6}
         .file-name{color:#a7c6d4;font-size:12px;margin-top:7px}
-        .working{align-self:center;width:min(820px,100%);display:flex;align-items:center;gap:10px;color:#a7a8b1;padding:8px 0;font-size:12.5px}
+        .working{align-self:center;width:min(820px,100%);display:flex;align-items:flex-start;gap:10px;color:#a7a8b1;padding:8px 0;font-size:12.5px}
+        .working-content{min-width:0;flex:1}
+        .working-topline{display:flex;align-items:center;gap:10px;min-height:24px}
+        .working-topline strong{color:#d4d5dc;font-size:12px;font-weight:500;letter-spacing:.005em}
+        .working-current{display:block;margin-top:2px;color:#8b8d97;font-size:11.5px;line-height:1.45}
+        .progress-toggle{display:inline-flex;align-items:center;gap:5px;margin-left:auto;border:0;background:transparent;color:#8c8e98;padding:3px 4px;cursor:pointer;font-size:10.5px}
+        .progress-toggle:hover{color:#d8d9df}
+        .progress-chevron{font-size:15px;line-height:1}
+        .progress-details{display:flex;flex-direction:column;gap:8px;margin:10px 0 2px;padding:0;list-style:none}
+        .progress-details li{display:flex;align-items:flex-start;gap:8px;color:#92949d;font-size:11px;line-height:1.45}
+        .progress-details li.step-current{color:#d0d1d7}
+        .step-marker{width:16px;height:16px;flex:none;display:grid;place-items:center;border:1px solid #4a4c55;border-radius:50%;font-size:9px;color:#898b94}
+        .step-current .step-marker{border-color:#777a84}
+        .step-pulse{width:5px;height:5px;border-radius:50%;background:#c9cad1;animation:pulse 1.25s ease-in-out infinite}
+        @keyframes pulse{50%{opacity:.3;transform:scale(.75)}}
         .spinner{width:15px;height:15px;border:2px solid #3b3d45;border-top-color:#d0d0d7;border-radius:50%;animation:spin .8s linear infinite;flex:none}
         @keyframes spin{to{transform:rotate(360deg)}}
         .composer{border-top:1px solid #24252c;padding:13px clamp(14px,2vw,24px) 12px;background:#111318}
@@ -584,7 +631,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           .bubble{width:100%;max-width:100%;font-size:13.5px;line-height:1.62;padding:5px 0}
           .assistant-bubble{width:100%;max-width:100%;align-self:stretch}
           .user-bubble{width:auto;max-width:91%;align-self:flex-end;padding:9px 12px;border-radius:16px}
-          .working{width:100%;font-size:11.5px}
+          .working{width:100%;font-size:11.5px;padding:8px 2px;gap:9px}
+          .working-topline strong{font-size:11px}
+          .working-current{font-size:10.5px}
+          .progress-toggle{font-size:10px}
+          .progress-details{gap:7px;margin-top:8px}
+          .progress-details li{font-size:10.5px}
           .composer{flex:none;padding:8px 9px calc(8px + env(safe-area-inset-bottom));}
           .composer textarea{width:100%;min-height:62px;max-height:132px;resize:vertical;padding:11px 12px;border-radius:14px;font-size:16px;line-height:1.45}
           .composer-actions{display:flex;flex-wrap:nowrap;gap:7px;align-items:center;margin-top:7px}
@@ -626,6 +678,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         :global(html[data-theme="light"]) .folder-item.active,:global(html[data-theme="light"]) .chat-row.active{background:#eceef2;color:#202127}
         :global(html[data-theme="light"]) .chat-row.active .chat-item{color:#202127}
         :global(html[data-theme="light"]) .assistant-bubble,:global(html[data-theme="light"]) .working{color:#292a30}
+        :global(html[data-theme="light"]) .working-topline strong{color:#4a4c54}
+        :global(html[data-theme="light"]) .working-current,:global(html[data-theme="light"]) .progress-details li{color:#73757e}
+        :global(html[data-theme="light"]) .progress-details li.step-current{color:#3b3d44}
+        :global(html[data-theme="light"]) .progress-toggle{color:#6f717a}
+        :global(html[data-theme="light"]) .step-marker{border-color:#c6c8ce;color:#686a73}
+        :global(html[data-theme="light"]) .step-current .step-marker{border-color:#777a84}
         :global(html[data-theme="light"]) .user-bubble{background:#f0f1f4;color:#26272d;border-color:#e1e2e6}
         :global(html[data-theme="light"]) .composer{background:#fff;border-color:#e5e6e9}
         :global(html[data-theme="light"]) textarea{background:#f6f7f9;color:#24252b;border-color:#dfe1e6}
