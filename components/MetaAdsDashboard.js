@@ -121,7 +121,7 @@ export default function MetaAdsDashboard() {
         <div className="meta-connect-copy"><span className="meta-eyebrow">VÍNCULO DA CONTA</span><h3>Conecte sua conta de anúncios</h3><p>O painel está pronto. Falta autorizar a leitura dos dados do Meta na Vercel.</p></div>
         <ol className="meta-connect-steps">
           <li><b>1</b><span>No Meta for Developers, crie um app empresarial e adicione o produto Marketing API.</span></li>
-          <li><b>2</b><span>Gere um token com permissão de leitura <code>ads_read</code> para a conta de anúncios.</span></li>
+          <li><b>2</b><span>Gere um token de longa duração (preferencialmente de usuário do sistema) com <code>ads_read</code> e acesso à conta.</span></li>
           <li><b>3</b><span>Na Vercel, adicione <code>META_ACCESS_TOKEN</code> e <code>META_AD_ACCOUNT_ID</code> ao ambiente Production e faça redeploy.</span></li>
         </ol>
         <p className="meta-security-note">A integração consulta campanhas e relatórios em modo de leitura. O token fica somente no servidor; nunca o cole nesta página ou no chat.</p>
