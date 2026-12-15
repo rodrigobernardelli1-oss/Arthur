@@ -3,10 +3,12 @@ import Shell from "../../components/Shell";
 import { MODULOS } from "../../components/Shell";
 import { usePathname } from "next/navigation";
 import ArthurChat from "../../components/ArthurChat";
+import MetaAdsDashboard from "../../components/MetaAdsDashboard";
 
 export default function EmBreve() {
   const p = usePathname().slice(1);
   const m = MODULOS.find(([k]) => k === p);
+  if (p === "trafego-pago") return <MetaAdsDashboard />;
   if (p === "arte") {
     return (
       <ArthurChat
