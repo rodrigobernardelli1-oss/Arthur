@@ -5,7 +5,7 @@ import { supabase } from "../lib/supabase";
 export const MODULOS = [
   ["financeiro", "💲 Financeiro"], ["producao", "🏭 Produção e OS"], ["logistica", "🚚 Logística e Veículos"],
   ["compras", "📦 Compras e Estoque"], ["comercial", "🤝 Comercial e Clientes"], ["auditoria", "📊 Auditoria e Balanços"],
-  ["agente", "🧑‍💼 Agente Arthur"], ["configuracoes", "⚙️ Configurações"], ["arte", "🎨 Conferência Arte"],
+  ["agente", "🧑‍💼 Agente Arthur"], ["trafego-pago", "📣 Tráfego Pago"], ["configuracoes", "⚙️ Configurações"], ["arte", "🎨 Conferência Arte"],
 ];
 export default function Shell({ titulo, sub, children, mobileCompact = false }) {
   const path = usePathname(); const [ok, setOk] = useState(false);
