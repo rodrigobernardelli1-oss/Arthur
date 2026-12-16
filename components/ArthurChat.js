@@ -347,7 +347,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const extraFolders = modulesError ? [] : (moduleRows || []).map((item) => `${item.icone || "📁"} ${item.nome}`);
     setCustomFolders(extraFolders);
     setConversations(list);
-    let selectedId = preferredId || window.localStorage.getItem(storageKey);
+    const requested = new URLSearchParams(window.location.search).get("conversa");
+    let selectedId = preferredId || (list.some((item) => item.id === requested) ? requested : "") || window.localStorage.getItem(storageKey);
     if (lockFolder && !list.some((item) => item.id === selectedId && (item.pasta || FOLDERS[0]) === initialFolder)) selectedId = "";
     if (!list.some((item) => item.id === selectedId)) selectedId = lockFolder ? (list.find((item) => (item.pasta || FOLDERS[0]) === initialFolder)?.id || "") : (list[0]?.id || "");
     if (!selectedId) {
