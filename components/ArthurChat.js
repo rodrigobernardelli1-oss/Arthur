@@ -174,36 +174,80 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [editingTitle, setEditingTitle] = useState("");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileModulePickerOpen, setMobileModulePickerOpen] = useState(false);
-  const speechRef = useRef(null);
+  const recorderRef = useRef(null);
+  const streamRef = useRef(null);
+  const audioRef = useRef(null);
+  const timerRef = useRef(null);
+  const mountedRef = useRef(true);
   const [listening, setListening] = useState(false);
-  const [interim, setInterim] = useState("");
+  const [transcribing, setTranscribing] = useState(false);
+  const [micStarting, setMicStarting] = useState(false);
   const [micError, setMicError] = useState("");
-  useEffect(() => () => { speechRef.current?.abort(); }, []);
-  function toggleMicrophone() {
-    if (speechRef.current) { speechRef.current.stop(); return; }
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) { setMicError("Este navegador não oferece transcrição por voz. Use a digitação por voz do dispositivo."); return; }
-    const recognition = new Recognition();
-    recognition.lang = "pt-BR";
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.onresult = (event) => {
-      let partial = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (result.isFinal) {
-          const phrase = result[0].transcript.trim();
-          if (phrase) setText((previous) => (previous.trimEnd() + " " + phrase).trimStart());
-        } else partial += result[0].transcript;
-      }
-      setInterim(partial);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(timerRef.current);
+      if (recorderRef.current) { recorderRef.current.onstop = null; if (recorderRef.current.state !== "inactive") recorderRef.current.stop(); }
+      streamRef.current?.getTracks().forEach((track) => track.stop());
     };
-    recognition.onerror = (event) => {
-      setMicError(event.error === "not-allowed" ? "Permita o microfone nas configurações do navegador." : "Não foi possível transcrever. Tente novamente.");
-    };
-    recognition.onend = () => { speechRef.current = null; setListening(false); setInterim(""); };
-    try { setMicError(""); speechRef.current = recognition; recognition.start(); setListening(true); }
-    catch { speechRef.current = null; setListening(false); setMicError("Não foi possível iniciar o microfone."); }
+  }, []);
+
+  async function transcribeAudio() {
+    const audio = audioRef.current;
+    if (!audio) return;
+    setTranscribing(true); setMicError("");
+    try {
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || !data?.session?.access_token) throw new Error("Entre novamente no Arthur.");
+      const response = await fetch("/api/transcricao", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + data.session.access_token, "Content-Type": audio.type || "audio/webm" },
+        body: audio
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.text) throw new Error(result.error || "Não consegui transcrever. Tente novamente.");
+      if (!mountedRef.current) return;
+      setText((previous) => (previous.trimEnd() + " " + result.text.trim()).trimStart().slice(0, 5000));
+      audioRef.current = null;
+    } catch (err) { if (mountedRef.current) setMicError(err.message || "Falha na transcrição."); }
+    finally { if (mountedRef.current) setTranscribing(false); }
+  }
+
+  async function toggleMicrophone() {
+    if (recorderRef.current?.state === "recording") { recorderRef.current.stop(); return; }
+    if (micStarting || transcribing) return;
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      setMicError("A gravação exige HTTPS e um navegador compatível."); return;
+    }
+    setMicStarting(true); setMicError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+      streamRef.current = stream;
+      const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"].find((t) => MediaRecorder.isTypeSupported(t));
+      const recorder = type ? new MediaRecorder(stream, { mimeType: type, audioBitsPerSecond: 64000 }) : new MediaRecorder(stream);
+      const chunks = [];
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      recorder.onerror = () => { setMicError("A gravação falhou. Tente novamente."); stream.getTracks().forEach((track) => track.stop()); setListening(false); };
+      recorder.onstop = () => {
+        clearTimeout(timerRef.current);
+        stream.getTracks().forEach((track) => track.stop());
+        recorderRef.current = null;
+        if (!mountedRef.current) return;
+        setListening(false);
+        const audio = new Blob(chunks, { type: (recorder.mimeType || "audio/webm").split(";")[0] });
+        if (!audio.size) { setMicError("Nenhum áudio foi capturado."); return; }
+        audioRef.current = audio;
+        void transcribeAudio();
+      };
+      recorder.start(); setListening(true);
+      timerRef.current = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 120000);
+    } catch (err) {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      setMicError(err.name === "NotAllowedError" ? "Permita o microfone no navegador." : "Não foi possível acessar o microfone.");
+    } finally { if (mountedRef.current) setMicStarting(false); }
   }
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
@@ -386,7 +430,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
 
   async function send() {
-    speechRef.current?.stop();
+    if (listening || transcribing || micStarting) return;
     const prompt = text.trim() || (files.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
     if (!prompt || busy || switching) return;
     const upload = files;
@@ -529,15 +573,21 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           </div>
           <div className={"composer " + (artMode ? "art-composer" : "")}>
             {files.length > 0 && <div className="attached-files">{files.map((item, index) => <div className="attached-file" key={item.name + "-" + index}>📎 {item.name}<span>{artMode ? (item.size / 1024 / 1024).toFixed(1) + " MB" : ""}</span><button type="button" onClick={() => removeFile(index)} disabled={busy || switching}>Remover</button></div>)}</div>}
+            <div className="voice-input">
             <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
-            {interim && <div aria-live="polite">{interim}</div>}
+              <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
+                {listening ? <span aria-hidden="true">■</span> : <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>}
+              </button>
+            </div>
+            {listening && <div role="status">Gravando… toque no microfone para parar.</div>}
+            {transcribing && <div role="status">Transcrevendo áudio…</div>}
+            {micError && audioRef.current && <button type="button" onClick={transcribeAudio} disabled={transcribing}>Tentar transcrever novamente</button>}
             {micError && <div role="alert" className="error-text">{micError}</div>}
             {error && <div role="alert" className="error-text">{error}</div>}
             <div className="composer-actions">
               <label className="attach-button" htmlFor="arthur-attachment">{artMode ? "＋ Anexar arte / referência" : "📎 Anexar arquivo"}</label>
               <input id="arthur-attachment" ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple={artMode} onChange={selectFile} disabled={busy || switching} />
-              <button type="button" className="attach-button" aria-label={listening ? "Parar gravação" : "Transcrever pelo microfone"} aria-pressed={listening} disabled={busy || switching} onClick={toggleMicrophone}>{listening ? "⏹ Parar" : "🎙 Microfone"}</button>
-              <button type="button" className="send-button" onClick={send} disabled={busy || switching || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
+              <button type="button" className="send-button" onClick={send} disabled={busy || switching || listening || transcribing || micStarting || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
             </div>
             <div className="footer-note">{artMode ? "Até 3 arquivos · 12 MB no total. Os anexos ficam privados no Supabase para análise." : "O Arthur mostra as etapas e encerra a consulta com uma resposta ou um erro claro. Imagens e PDFs até 3 MB."}</div>
           </div>
@@ -588,6 +638,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         @keyframes pulse{50%{opacity:.3;transform:scale(.75)}}
         .spinner{width:15px;height:15px;border:2px solid #3b3d45;border-top-color:#d0d0d7;border-radius:50%;animation:spin .8s linear infinite;flex:none}
         @keyframes spin{to{transform:rotate(360deg)}}
+        .voice-input{position:relative}.voice-input textarea{box-sizing:border-box;padding-right:48px!important}.voice-button{position:absolute;right:9px;bottom:10px;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:#989aa5;cursor:pointer}.voice-button:hover{background:#30323a;color:#fff}.voice-button.recording{background:#b83a49;color:white}.voice-button:disabled{opacity:.5;cursor:wait}:global(html[data-theme="light"]) .voice-button{color:#535761}
         .composer{border-top:1px solid #24252c;padding:13px clamp(14px,2vw,24px) 12px;background:#111318}
         textarea{width:100%;min-height:64px;resize:vertical;background:#1b1c22;color:#ededf0;border:1px solid #34363e;border-radius:16px;padding:14px 16px;font:inherit;font-size:13.5px;line-height:1.55;outline:none;transition:border-color .15s,box-shadow .15s}
         textarea:focus{border-color:#666874;box-shadow:0 0 0 2px #ffffff0b}
