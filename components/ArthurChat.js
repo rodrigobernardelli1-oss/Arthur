@@ -174,6 +174,37 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [editingTitle, setEditingTitle] = useState("");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileModulePickerOpen, setMobileModulePickerOpen] = useState(false);
+  const speechRef = useRef(null);
+  const [listening, setListening] = useState(false);
+  const [interim, setInterim] = useState("");
+  const [micError, setMicError] = useState("");
+  useEffect(() => () => { speechRef.current?.abort(); }, []);
+  function toggleMicrophone() {
+    if (speechRef.current) { speechRef.current.stop(); return; }
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) { setMicError("Este navegador não oferece transcrição por voz. Use a digitação por voz do dispositivo."); return; }
+    const recognition = new Recognition();
+    recognition.lang = "pt-BR";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.onresult = (event) => {
+      let partial = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        if (result.isFinal) {
+          const phrase = result[0].transcript.trim();
+          if (phrase) setText((previous) => (previous.trimEnd() + " " + phrase).trimStart());
+        } else partial += result[0].transcript;
+      }
+      setInterim(partial);
+    };
+    recognition.onerror = (event) => {
+      setMicError(event.error === "not-allowed" ? "Permita o microfone nas configurações do navegador." : "Não foi possível transcrever. Tente novamente.");
+    };
+    recognition.onend = () => { speechRef.current = null; setListening(false); setInterim(""); };
+    try { setMicError(""); speechRef.current = recognition; recognition.start(); setListening(true); }
+    catch { speechRef.current = null; setListening(false); setMicError("Não foi possível iniciar o microfone."); }
+  }
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
   const storageKey = lockFolder ? `arthur-conversa-id:${initialFolder}` : "arthur-conversa-id";
@@ -355,6 +386,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
 
   async function send() {
+    speechRef.current?.stop();
     const prompt = text.trim() || (files.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
     if (!prompt || busy || switching) return;
     const upload = files;
@@ -498,10 +530,13 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           <div className={"composer " + (artMode ? "art-composer" : "")}>
             {files.length > 0 && <div className="attached-files">{files.map((item, index) => <div className="attached-file" key={item.name + "-" + index}>📎 {item.name}<span>{artMode ? (item.size / 1024 / 1024).toFixed(1) + " MB" : ""}</span><button type="button" onClick={() => removeFile(index)} disabled={busy || switching}>Remover</button></div>)}</div>}
             <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
+            {interim && <div aria-live="polite">{interim}</div>}
+            {micError && <div role="alert" className="error-text">{micError}</div>}
             {error && <div role="alert" className="error-text">{error}</div>}
             <div className="composer-actions">
               <label className="attach-button" htmlFor="arthur-attachment">{artMode ? "＋ Anexar arte / referência" : "📎 Anexar arquivo"}</label>
               <input id="arthur-attachment" ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple={artMode} onChange={selectFile} disabled={busy || switching} />
+              <button type="button" className="attach-button" aria-label={listening ? "Parar gravação" : "Transcrever pelo microfone"} aria-pressed={listening} disabled={busy || switching} onClick={toggleMicrophone}>{listening ? "⏹ Parar" : "🎙 Microfone"}</button>
               <button type="button" className="send-button" onClick={send} disabled={busy || switching || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
             </div>
             <div className="footer-note">{artMode ? "Até 3 arquivos · 12 MB no total. Os anexos ficam privados no Supabase para análise." : "O Arthur mostra as etapas e encerra a consulta com uma resposta ou um erro claro. Imagens e PDFs até 3 MB."}</div>
