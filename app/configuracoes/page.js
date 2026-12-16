@@ -233,6 +233,7 @@ export default function Configuracoes() {
 
           {!loading && section === "conhecimento" ? <div className="settings-section">
             <div className="section-heading"><span className="section-symbol">03</span><div><h3>Base de conhecimento</h3><p>Adicione informações pesquisáveis pelo Arthur em todas as pastas.</p></div></div>
+            <div className="settings-card knowledge-note"><strong>Conversas do ChatGPT</strong><p>Importe informações dos chats de Financeiro, Produção e OS, e Logística e Veículos.</p><a className="subtle-button" href="/configuracoes/importar-chatgpt">Importar conversas</a></div>
             <div className="settings-card knowledge-note"><strong>Como funciona</strong><p>Os dados são salvos no Supabase e o Arthur poderá encontrá-los em novas conversas. Aceita TXT, Markdown, CSV e JSON. O conteúdo do arquivo é armazenado como texto pesquisável.</p></div>
             <form className="settings-card" onSubmit={saveKnowledge}>
               <div className="form-grid">
