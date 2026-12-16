@@ -69,6 +69,7 @@ export default function ImportarChatGPT() {
   return <Shell titulo="Importar conversas do ChatGPT" sub="Guarde informações dos três chats escolhidos na base de conhecimento do Arthur.">
     <div className="settings-section">
       <a className="subtle-button" href="/configuracoes">Voltar às configurações</a>
+      <a className="subtle-button" href="/configuracoes/importar-historico">Importar histórico para os chats</a>
       <div className="settings-card">
         <h3>1. Escolha o setor</h3>
         <label>Chat de origem
