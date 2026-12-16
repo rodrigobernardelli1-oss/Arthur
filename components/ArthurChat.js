@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Shell from "./Shell";
+import AttachmentPreviews from "./AttachmentPreviews";
 import { supabase } from "../lib/supabase";
 
 const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes"];
@@ -182,6 +183,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [editingTitle, setEditingTitle] = useState("");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileModulePickerOpen, setMobileModulePickerOpen] = useState(false);
+  const previewUrls = useRef(new Set());
+  function releasePreviews() { previewUrls.current.forEach((url) => URL.revokeObjectURL(url)); previewUrls.current.clear(); }
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
   const audioRef = useRef(null);
@@ -195,6 +198,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      releasePreviews();
       clearTimeout(timerRef.current);
       if (recorderRef.current) { recorderRef.current.onstop = null; if (recorderRef.current.state !== "inactive") recorderRef.current.stop(); }
       streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -282,7 +286,9 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setMessages(rows.map((row) => {
       const source = row.anexo?.origem === "ChatGPT" ? row.anexo?.sourceUrl : "";
       const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
-      return { role: row.papel, content: row.conteudo, sourceUrl, fileName: Array.isArray(row.anexo) ? row.anexo.map((item) => item.filename).filter(Boolean).join(", ") || null : row.anexo?.filename || null };
+      const stored = (Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
+      const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath }));
+      return { role: row.papel, content: row.conteudo, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
     }));
   }, []);
 
@@ -341,7 +347,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setSelectedFolder(folderName);
     setConversationId(id); window.localStorage.setItem(storageKey, id);
     setMobileSidebarOpen(false); setMobileModulePickerOpen(false);
-    setMessages([]); setText(""); setFiles([]);    if (fileRef.current) fileRef.current.value = "";
+    releasePreviews(); setMessages([]); setText(""); setFiles([]);    if (fileRef.current) fileRef.current.value = "";
   }
 
   async function openConversation(id) {
@@ -352,7 +358,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       setConversationId(id); window.localStorage.setItem(storageKey, id);
       setMobileSidebarOpen(false); setMobileModulePickerOpen(false);
       setSelectedFolder(conversations.find((item) => item.id === id)?.pasta || (lockFolder ? initialFolder : FOLDERS[0]));
-      setText(""); setFiles([]); if (fileRef.current) fileRef.current.value = "";
+      releasePreviews(); setText(""); setFiles([]); if (fileRef.current) fileRef.current.value = "";
     } catch (e) { setError(`Não consegui abrir esse chat: ${e.message}`); }
     finally { setSwitching(false); }
   }
@@ -399,12 +405,19 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         });
         return { name: item.name, mimeType: item.type, data: String(dataUrl).split(",")[1], size: item.size };
       }));
-      setFiles((old) => [...old, ...prepared]);
+      const withPreviews = prepared.map((item, index) => {
+        const previewUrl = URL.createObjectURL(selected[index]);
+        previewUrls.current.add(previewUrl);
+        return { ...item, previewUrl };
+      });
+      setFiles((old) => [...old, ...withPreviews]);
       event.target.value = "";
     } catch { setError("Não consegui ler esses arquivos."); }
   }
 
   function removeFile(index) {
+    const url = files[index]?.previewUrl;
+    if (url) { URL.revokeObjectURL(url); previewUrls.current.delete(url); }
     setFiles((old) => old.filter((_, itemIndex) => itemIndex !== index));
     if (fileRef.current) fileRef.current.value = "";
   }
@@ -443,7 +456,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     if (!prompt || busy || switching) return;
     const upload = files;
     const fileNames = upload.map((item) => item.name).join(", ");
-    const userMessage = { role: "user", content: prompt, fileName: fileNames || null };
+    const userMessage = { role: "user", content: prompt, fileName: fileNames || null, attachments: upload.map(({ name, mimeType, previewUrl }) => ({ name, mimeType, previewUrl })) };
     setBusy(true); setProgressSteps([]); setProgressOpen(false); reportProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
     const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo(s) anexado(s): ${m.fileName}]` : m.content }));
     setMessages((old) => [...old, userMessage]); setText("");
@@ -461,25 +474,27 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       if (sessionError || !token || !userId) throw new Error("Sua sessão expirou. Entre novamente no Arthur.");
 
       let attachments = [];
-      if (artMode) {
-        for (let index = 0; index < upload.length; index++) {
-          const item = upload[index];
-          reportProgress(`Enviando arquivo ${index + 1} de ${upload.length} para conferência segura…`);
-          const safeName = item.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "arquivo";
-          const storagePath = `${userId}/${conversationId}/${requestId}-${index}-${safeName}`;
-          const { error: storageError } = await supabase.storage.from("arthur-arte").upload(storagePath, item.raw, {
-            contentType: item.mimeType, upsert: false, cacheControl: "3600"
-          });
-          if (storageError) throw new Error(`Não consegui guardar o arquivo no Supabase Storage. Confira a configuração do módulo de artes. (${storageError.message})`);
-          attachments.push({ filename: item.name, mimeType: item.mimeType, size: item.size, storagePath });
-        }
-      } else {
-        attachments = upload.map((item) => ({ filename: item.name, mimeType: item.mimeType, size: item.size, data: item.data }));
+      let previewStorageWarning = false;
+      for (let index = 0; index < upload.length; index++) {
+        const item = upload[index];
+        reportProgress(`Preparando arquivo ${index + 1} de ${upload.length}…`);
+        const safeName = item.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "arquivo";
+        const storagePath = `${userId}/${conversationId}/${requestId}-${index}-${safeName}`;
+        // Use the private bucket also used by artwork, with the original user's path.
+        const original = item.raw || new Blob([Uint8Array.from(atob(item.data), (char) => char.charCodeAt(0))], { type: item.mimeType });
+        const { error: storageError } = await supabase.storage.from("arthur-arte").upload(storagePath, original, {
+          contentType: item.mimeType, upsert: false, cacheControl: "3600"
+        });
+        if (storageError && artMode) throw new Error(`Não consegui guardar o arquivo no Supabase Storage. (${storageError.message})`);
+        if (storageError) previewStorageWarning = true;
+        attachments.push({ filename: item.name, mimeType: item.mimeType, size: item.size,
+          ...(storageError ? {} : { storagePath }), ...(!artMode ? { data: item.data } : {}) });
       }
+      if (previewStorageWarning) setHistoryWarning("Não foi possível guardar um anexo para visualização futura. A análise pode continuar.");
 
       const savedUserTurn = await supabase.from("arthur_mensagens").upsert({
         conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: prompt,
-        anexo: artMode ? attachments.map(({ filename, mimeType, storagePath }) => ({ filename, mimeType, storagePath })) : (attachments[0] ? { filename: attachments[0].filename, mimeType: attachments[0].mimeType } : null)
+        anexo: attachments.length ? attachments.map(({ filename, mimeType, storagePath }) => ({ filename, mimeType, storagePath })) : null
       }, { onConflict: "request_id,papel", ignoreDuplicates: true });
       const savedConversation = await supabase.from("arthur_conversas").upsert({
         id: conversationId, titulo: conversationTitle, pasta: folderName, atualizado_em: new Date().toISOString()
@@ -567,7 +582,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
               return <div key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
-                <div>{message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.fileName && <div className="file-name">📎 {message.fileName}</div>}
+                <div>{message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
               </div>;
             })}
             {(busy || switching) && <div className={`working ${progressOpen ? "expanded" : ""}`} aria-live="polite">
@@ -580,7 +595,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
             </div>}
           </div>
           <div className={"composer " + (artMode ? "art-composer" : "")}>
-            {files.length > 0 && <div className="attached-files">{files.map((item, index) => <div className="attached-file" key={item.name + "-" + index}>📎 {item.name}<span>{artMode ? (item.size / 1024 / 1024).toFixed(1) + " MB" : ""}</span><button type="button" onClick={() => removeFile(index)} disabled={busy || switching}>Remover</button></div>)}</div>}
+            {files.length > 0 && <AttachmentPreviews files={files} onRemove={removeFile} disabled={busy || switching} />}
             <div className="voice-input">
             <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
               <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
