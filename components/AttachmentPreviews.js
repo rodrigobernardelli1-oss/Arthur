@@ -86,7 +86,7 @@ export default function AttachmentPreviews({ files = [], onRemove, disabled = fa
           : isPdf(selected) ? <iframe src={source} title={selected.name} /> : <a href={source} target="_blank" rel="noreferrer">Abrir arquivo</a>}
       </div>
     </dialog>}
-    <style jsx>{`
+    <style jsx global>{`
       .attachment-previews{display:flex;flex-wrap:wrap;gap:8px;margin:7px 0;white-space:normal;max-width:100%}
       .attachment-tile{display:flex;align-items:center;min-width:0;max-width:min(290px,100%);border:1px solid #7775;border-radius:12px;background:#8881;overflow:hidden}
       .attachment-open{display:flex;align-items:center;gap:9px;min-width:0;padding:5px;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer;font:inherit}
