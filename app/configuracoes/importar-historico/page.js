@@ -163,7 +163,7 @@ export default function ImportarHistorico() {
           <input type="file" accept=".json,application/json" disabled={busy} onChange={readFile} />
         </label>
         {exports.length > 0 && <div>
-          <p>Exportação lida neste dispositivo. Escolha apenas o chat do setor desejado.</p>
+          <p>Exportação lida neste dispositivo. Escolha apenas o chat do setor desejado. Reimportações idênticas são deduplicadas. Versões com formatação diferente podem gerar duplicatas.</p>
           <label>Conversa da exportação
             <select value={selected} onChange={(e) => { setSelected(e.target.value); setData(null); setReviewed(false); }}>
               <option value="">Selecione</option>
