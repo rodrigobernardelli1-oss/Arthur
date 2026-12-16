@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import Shell from "../../../components/Shell";
+import PortableBackup from "../../../components/PortableBackup";
 import { supabase } from "../../../lib/supabase";
 
 const tables = [
@@ -74,6 +75,7 @@ export default function Sincronizacao() {
   }
 
   return <Shell titulo="Sincronizar dados com o banco" sub="Cópia dos registros acessíveis nesta conta.">
+    <PortableBackup />
     <div className="settings-section"><div className="settings-card">
       <a href="/configuracoes">Voltar às configurações</a>
       <p>A cópia é salva no Supabase em uma conversa privada identificada como Cópia do banco. Inclui tabelas disponíveis e seus chats do Arthur. Arquivos binários e conversas externas do ChatGPT ficam de fora.</p>
