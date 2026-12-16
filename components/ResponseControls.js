@@ -24,8 +24,6 @@ async function copyText(text) {
 }
 export default function ResponseControls({ content, meta = {}, onChange }) {
   const [notice, setNotice] = useState("");
-  const [expanded, setExpanded] = useState(false);
-  const duration = Number(meta.seconds);
   async function copy() {
     try { await copyText(plain(content)); setNotice("Copiado"); }
     catch { setNotice("Não foi possível copiar."); }
@@ -53,19 +51,11 @@ export default function ResponseControls({ content, meta = {}, onChange }) {
     ["download", "Baixar resposta", download, false]
   ];
   return <div className="response-controls">
-    {duration > 0 && <div className="response-thinking">
-      <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} title="Tempo total da consulta">
-        Pensou por {duration}s <span className={expanded ? "expanded" : ""}><Icon name="chevron" /></span>
-      </button>
-      {expanded && <div className="response-steps"><strong>Etapas da consulta</strong>
-        {meta.steps?.length ? <ul>{meta.steps.map((step, index) => <li key={index}>{step}</li>)}</ul> : <p>Tempo total até a resposta ficar pronta.</p>}
-      </div>}
-    </div>}
     <div className="response-actions" aria-label="Ações da resposta">
       {actions.map(([icon, label, action, active]) => <button key={icon} type="button" title={label} aria-label={label} aria-pressed={icon === "pin" || icon === "save" ? active : undefined} className={active ? "selected" : ""} onClick={action}><Icon name={icon}/></button>)}
       {notice && <span className="response-notice" role="status">{notice}</span>}
     </div>
-    <style jsx>{`
+    <style jsx global>{`
       .response-controls{white-space:normal;line-height:1.4}
       .response-thinking{margin:0 0 8px;color:#858791}
       .response-thinking button{display:inline-flex;align-items:center;gap:5px;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer}
@@ -81,5 +71,21 @@ export default function ResponseControls({ content, meta = {}, onChange }) {
       .response-actions button.selected{color:#4e9c83}
       .response-notice{font-size:11px;margin-left:5px;max-width:100%}
     `}</style>
+  </div>;
+}
+
+export function ResponseThinking({ meta = {} }) {
+  const [expanded, setExpanded] = useState(false);
+  const duration = Number(meta.seconds);
+  return <div className="response-controls">
+    {duration > 0 && <div className="response-thinking">
+      <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} title="Tempo total da consulta">
+        Pensou por {duration}s <span className={expanded ? "expanded" : ""}><Icon name="chevron" /></span>
+      </button>
+      {expanded && <div className="response-steps"><strong>Etapas da consulta</strong>
+        {meta.steps?.length ? <ul>{meta.steps.map((step, index) => <li key={index}>{step}</li>)}</ul> : <p>Tempo total até a resposta ficar pronta.</p>}
+      </div>}
+    </div>}
+
   </div>;
 }
