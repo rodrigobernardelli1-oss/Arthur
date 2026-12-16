@@ -285,6 +285,67 @@ function todaySaoPaulo() {
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
+
+function generalReportIntent(message, history) {
+  const normalize = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[?!.,:;]/g, "").trim().replace(/\s+/g, " ");
+  const text = normalize(message);
+  const generic = /^(?:e )?(?:(?:me )?(?:manda|mande|enviar|mostra|mostre|quero|preciso de|me passa|passe) )?(?:o |um )?relatorio(?: (?:de hoje|do dia|mais recente|atual|ultimo|mais atual))?$|^(?:qual (?:e )?(?:o )?(?:ultimo|mais recente) relatorio)$/.test(text);
+  if (!generic) return false;
+  const previous = (Array.isArray(history) ? history : []).filter((m) => m.role === "user").at(-1);
+  if (previous && /^(?:e |o |qual )/.test(text)) {
+    const prior = normalize(previous.content);
+    if (prior && !/^(?:e )?(?:o |um )?relatorio(?: (?:de hoje|do dia|mais recente|atual|ultimo|mais atual))?$/.test(prior)) return false;
+  }
+  return true;
+}
+
+async function latestReport(supabase, folder, userId, message, onProgress) {
+  onProgress("Procurando o relatório mais recente do setor…");
+  const today = todaySaoPaulo();
+  const candidates = [];
+  const errors = [];
+  const { data: docs, error: docError } = await supabase.from("arthur_base_conhecimento")
+    .select("titulo,arquivo_nome,conteudo,criado_em").eq("empresa_id", "MEGA_SUL").eq("ativo", true)
+    .eq("modulo", folder).or("titulo.ilike.%relat%,arquivo_nome.ilike.%relat%")
+    .order("criado_em", { ascending: false }).limit(15);
+  if (docError) errors.push("base de conhecimento");
+  for (const doc of docs || []) if (String(doc.conteudo || "").trim()) candidates.push({
+    title: doc.titulo || doc.arquivo_nome || "Relatório", text: doc.conteudo,
+    date: doc.criado_em, source: "Base de conhecimento"
+  });
+  const { data: chats, error: chatError } = await supabase.from("arthur_conversas")
+    .select("id").eq("usuario_id", userId).eq("pasta", folder).order("atualizado_em", { ascending: false }).limit(100);
+  if (chatError) errors.push("conversas do setor");
+  const ids = (chats || []).map((c) => c.id);
+  if (ids.length) {
+    const { data: messages, error: messageError } = await supabase.from("arthur_mensagens")
+      .select("conteudo,criado_em,anexo").eq("usuario_id", userId).in("conversa_id", ids)
+      .eq("papel", "assistant").ilike("conteudo", "%relat%")
+      .order("criado_em", { ascending: false }).limit(30);
+    if (messageError) errors.push("mensagens do setor");
+    for (const m of messages || []) {
+      const body = String(m.conteudo || "").trim();
+      if (m.anexo?.data_sintetica || body.length < 180 || /consultei as fontes disponíveis, mas não consegui/i.test(body)) continue;
+      if (!/relat[oó]rio/i.test(body)) continue;
+      candidates.push({ title: "Relatório salvo na conversa", text: body, date: m.criado_em, source: "Histórico do Arthur" });
+    }
+  }
+  candidates.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const selected = candidates[0];
+  if (!selected) return { answer: "", errors };
+  const stamp = selected.date ? new Date(selected.date) : null;
+  const valid = stamp && !Number.isNaN(stamp.getTime());
+  const localDay = valid ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(stamp).reduce((o, p) => (o[p.type] = p.value, o), {}) : null;
+  const isoDay = localDay ? localDay.year + "-" + localDay.month + "-" + localDay.day : "";
+  const dateLabel = valid ? stamp.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "data não informada";
+  const asksToday = /hoje|do dia/i.test(message);
+  const note = asksToday && isoDay !== today ? "Não localizei um relatório salvo hoje. Segue o mais recente disponível." : "Este é o relatório salvo mais recente localizado.";
+  const body = String(selected.text);
+  return { isToday: isoDay === today, answer: note + "\n\n**" + selected.title + "**\n" + body.slice(0, 18000) +
+    (body.length > 18000 ? "\n\nO conteúdo foi limitado nesta resposta. Abra o registro original para ver o restante." : "") +
+    "\n\nFonte: " + selected.source + " · salvo em " + dateLabel + (errors.length ? "\nConsulta parcial. Não consegui verificar " + errors.join(" e ") + "." : "") };
+}
+
 async function handleAgent(request, onProgress = () => {}) {
   // Deixe quase toda a janela da Vercel disponível para o modelo; mantenha
   // alguns segundos para salvar a resposta antes do teto da função.
@@ -536,6 +597,50 @@ async function handleAgent(request, onProgress = () => {}) {
       return !error && !conversationError && !artError;
     }
 
+    if (!attachments.length && generalReportIntent(message, body.history)) {
+      const report = await latestReport(supabase, folder, authData.user.id, message, onProgress);
+      if (report.answer && (report.isToday || !/hoje|do dia/i.test(message))) {
+        const historySaved = await saveTurn(report.answer);
+        return json(200, { answer: report.answer, historySaved });
+      }
+      const today = todaySaoPaulo();
+      const asksToday = /hoje|do dia/i.test(message);
+      const sources = folder === "💲 Financeiro"
+        ? ["contas_pagar", "contas_receber", "financeiro_lancamentos"]
+        : folder === "🏭 Produção e OS" ? ["ordens_producao"] : [];
+      const summaries = [];
+      const failures = [];
+      for (const source of sources) {
+        const result = await querySource(supabase, {
+          source, limit: 30, ...(asksToday ? { date_from: today, date_to: today } : {})
+        }, onProgress, authData.user.id);
+        if (result.error) { failures.push(SOURCES[source].label); continue; }
+        if (!result.rows?.length) continue;
+        const fields = source === "contas_pagar" ? ["fornecedor", "documento", "vencimento", "valor", "status"]
+          : source === "contas_receber" ? ["cliente", "documento", "vencimento", "valor_numerico", "data_base_fonte"]
+          : source === "financeiro_lancamentos" ? ["descricao", "tipo", "valor", "status", "data_movimento"]
+          : ["os_normalizada", "cliente", "descricao", "posicao", "previsao"];
+        const lines = result.rows.map((row) => fields.filter((key) => row[key] !== null && row[key] !== undefined && row[key] !== "")
+          .map((key) => key === "valor" || key === "valor_numerico" ? Number(row[key]).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : String(row[key])).join(" · "));
+        summaries.push("**" + result.source + "**" + (result.snapshot_date ? " · data-base " + result.snapshot_date : "") +
+          "\n" + lines.map((line) => "• " + line).join("\n") +
+          (result.truncated ? "\nExibindo " + result.returned + " de " + result.count + " registros." : "") +
+          (result.notice ? "\n" + result.notice : ""));
+      }
+      if (summaries.length) {
+        const answer = (asksToday ? "Não localizei um relatório salvo hoje. Estes são os registros encontrados para a data solicitada." :
+          "Não localizei um relatório pronto. Este é o resumo dos registros disponíveis no setor.") +
+          "\n\n" + summaries.join("\n\n") + (failures.length ? "\n\nConsulta parcial. Não consegui acessar: " + failures.join(", ") + "." : "");
+        const historySaved = await saveTurn(answer);
+        return json(200, { answer, historySaved });
+      }
+      if (report.answer) {
+        const historySaved = await saveTurn(report.answer);
+        return json(200, { answer: report.answer, historySaved });
+      }
+      // Sem registros suficientes, permita que o agente consulte outras fontes.
+    }
+
     async function askGateway() {
       onProgress("Consultando o modelo de IA…");
       const response = await fetch("https://ai-gateway.vercel.sh/v1/responses", {
@@ -737,7 +842,8 @@ async function handleAgent(request, onProgress = () => {}) {
       throw new Error("Nenhum provedor de IA reserva está configurado. Adicione outra chave de IA na Vercel.");
     }
 
-    for (let round = 0; round < 3; round++) {
+    const consultedResults = [];
+    for (let round = 0; round < 6; round++) {
       let output = [];
       let calls = [];
       let googleModelContent = null;
@@ -763,7 +869,8 @@ async function handleAgent(request, onProgress = () => {}) {
       if (!calls.length) {
         const answer = responseProvider === "gemini"
           ? googleParts.map((item) => item.text || "").filter(Boolean).join("\n").trim() || "Não recebi uma resposta."
-          : result.output_text || "Não recebi uma resposta.";
+          : result.output_text || output.filter((item) => item.type === "message").flatMap((item) => item.content || [])
+              .filter((part) => part.type === "output_text").map((part) => part.text || "").join("\n").trim() || "Não recebi uma resposta do modelo.";
         const historySaved = await saveTurn(answer);
         return json(200, { answer, historySaved, provider: responseProvider });
       }
@@ -791,6 +898,7 @@ async function handleAgent(request, onProgress = () => {}) {
         let toolResult;
         if (call.name === "consultar_dados") {
           toolResult = await querySource(supabase, args, onProgress, authData.user.id);
+          if (toolResult?.source) consultedResults.push(toolResult);
         } else if (call.name === "salvar_memoria") {
           if (!explicitlyRequestsWrite(message, "memory")) {
             toolResult = { error: "Não gravei a memória: aguardo um pedido explícito para lembrar ou guardar essa informação." };
@@ -871,7 +979,9 @@ async function handleAgent(request, onProgress = () => {}) {
       }
       googleContents.push({ role: "user", parts: googleFunctionResponses });
     }
-    return json(200, { answer: "Consultei as fontes disponíveis, mas não consegui fechar a resposta. Tente especificar o cliente, OS ou período." });
+    const partial = consultedResults.length ? "A análise atingiu o limite de etapas. Estes foram os resultados consultados:\n\n" + consultedResults.slice(-4).map((r) => "**" + r.source + "**" + (r.snapshot_date ? " · data-base " + r.snapshot_date : "") + "\n" + (r.sum !== undefined ? "Soma consultada: " + r.sum.toLocaleString("pt-BR") + "\n" : "") + JSON.stringify((r.rows || []).slice(0, 8)) + (r.notice ? "\n" + r.notice : "")).join("\n\n") : "Não consegui concluir a consulta às fontes nesta tentativa. Tente continuar nesta conversa.";
+    const historySaved = await saveTurn(partial);
+    return json(200, { answer: partial, historySaved });
   } catch (error) {
     console.error("Agente Arthur:", error?.message || error);
     const message = error?.name === "TimeoutError" || error?.name === "AbortError"
