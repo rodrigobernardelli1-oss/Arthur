@@ -1,19 +1,41 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
-const brKey = (s) => { const m = String(s || "").match(/(\d\d)\/(\d\d)\/(\d{4})(?:\s+(\d\d):(\d\d))?/); return m ? m[3] + m[2] + m[1] + (m[4] || "00") + (m[5] || "00") : ""; };
+const brKey = (s) => {
+  const v = String(s || "");
+  const m = v.match(/(\d\d)\/(\d\d)\/(\d{4})(?:\s+(\d\d):(\d\d)(?::(\d\d))?)?/);
+  if (m) return m[3] + m[2] + m[1] + (m[4] || "00") + (m[5] || "00") + (m[6] || "00");
+  const iso = v.match(/(\d{4})-(\d\d)-(\d\d)/);
+  return iso ? iso[1] + iso[2] + iso[3] + "000000" : "";
+};
 const brl = (n) => Number(n || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 // tabela: nome no Supabase | colunas: [campo, rotulo] | foto: campo que identifica a fotografia (opcional)
 // somar: campo numérico a totalizar | vencido: campo de data (YYYY-MM-DD) para destacar vencidos em relação à data-base
 export default function Tabela({ tabela, colunas, foto, somar, vencido, ordem }) {
   const [linhas, setLinhas] = useState([]); const [erro, setErro] = useState(""); const [busca, setBusca] = useState(""); const [sel, setSel] = useState("");
   useEffect(() => {
-    supabase.from(tabela).select("*").order(ordem || "id").range(0, 999).then(({ data, error }) => {
-      if (error) { setErro(error.message); return; }
-      setLinhas(data || []);
-      if (foto) { const f = [...new Set((data || []).map((r) => r[foto]))].sort((a, b) => brKey(b).localeCompare(brKey(a))); setSel(f[0] || ""); }
-    });
-  }, [tabela]);
+    let active = true;
+    (async () => {
+      try {
+        const all = [];
+        for (let offset = 0; ; offset += 1000) {
+          let query = supabase.from(tabela).select("*").order(ordem || "id");
+          if (ordem && ordem !== "id") query = query.order("id");
+          const { data, error } = await query.range(offset, offset + 999);
+          if (error) throw error;
+          all.push(...(data || []));
+          if (!data || data.length < 1000) break;
+        }
+        if (!active) return;
+        setErro(""); setLinhas(all);
+        if (foto) {
+          const dates = [...new Set(all.map((r) => r[foto]).filter(Boolean))].sort((a, b) => brKey(b).localeCompare(brKey(a)));
+          setSel((old) => dates.includes(old) ? old : dates[0] || "");
+        }
+      } catch (error) { if (active) setErro(error.message); }
+    })();
+    return () => { active = false; };
+  }, [tabela, foto, ordem]);
   const fotos = useMemo(() => (foto ? [...new Set(linhas.map((r) => r[foto]))].sort((a, b) => brKey(b).localeCompare(brKey(a))) : []), [linhas]);
   const vis = useMemo(() => {
     const q = busca.toLowerCase();
