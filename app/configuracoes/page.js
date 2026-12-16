@@ -266,7 +266,7 @@ export default function Configuracoes() {
             </div>
           </div> : null}
 
-          {!loading && section === "sincronizacao" ? <div className="settings-section"><div className="settings-card"><h3>Sincronizar dados com o banco</h3><p>Crie uma cópia privada dos registros acessíveis e dos seus chats do Arthur.</p><a className="primary-button" href="/configuracoes/sincronizacao">Abrir sincronização</a></div></div> : null}
+          {!loading && section === "sincronizacao" ? <div className="settings-section"><div className="settings-card"><h3>Atualizar banco de dados</h3><p>Importe históricos do ChatGPT e relatórios financeiros, com verificação de duplicatas.</p><a className="primary-button" href="/configuracoes/atualizar-banco">Atualizar banco de dados</a><p><a href="/configuracoes/sincronizacao">Criar cópia dos dados do Arthur</a></p></div></div> : null}
 
           {!loading && section === "integracoes" ? <div className="settings-section">
             <div className="section-heading"><span className="section-symbol">05</span><div><h3>Integrações e IA</h3><p>Acesse os painéis do projeto e confira a configuração dos provedores.</p></div></div>
