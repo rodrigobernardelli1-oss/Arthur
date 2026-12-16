@@ -40,9 +40,35 @@ function parseExport(raw) {
   return { source, messages, capturedAt: typeof raw.captured_at === "string" ? raw.captured_at.slice(0, 40) : "" };
 }
 
+// Only the selected conversation is sent to Supabase. The export stays in the browser.
+function exportMessages(conversation, source) {
+  const mapping = conversation.mapping || {};
+  let node = conversation.current_node;
+  const chain = [];
+  const visited = new Set();
+  while (node && mapping[node] && !visited.has(node)) {
+    visited.add(node);
+    chain.push(mapping[node]);
+    node = mapping[node].parent;
+  }
+  if (!chain.length) throw new Error("Não foi possível identificar a sequência deste chat.");
+  const messages = chain.reverse().flatMap(({ message }) => {
+    const role = message?.author?.role;
+    if (!["user", "assistant"].includes(role)) return [];
+    if (message?.channel && message.channel !== "final") return [];
+    const parts = message?.content?.parts;
+    const text = Array.isArray(parts) ? parts.filter((v) => typeof v === "string").join("\n") : String(message?.content?.text || "");
+    return text.trim() ? [{ role, text, files: [] }] : [];
+  });
+  return parseExport({ source, messages, captured_at: new Date().toISOString() });
+}
+
 export default function ImportarHistorico() {
   const [sector, setSector] = useState("financeiro");
   const [data, setData] = useState(null);
+  const [exports, setExports] = useState([]);
+  const [selected, setSelected] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
   const [fileName, setFileName] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -51,13 +77,29 @@ export default function ImportarHistorico() {
 
   async function readFile(event) {
     const file = event.target.files?.[0];
-    setData(null); setReviewed(false); setError(""); setProgress(""); setFileName("");
+    setData(null); setExports([]); setSelected(""); setSourceUrl(""); setReviewed(false); setError(""); setProgress(""); setFileName("");
     if (!file) return;
     try {
-      if (!/\.json$/i.test(file.name) || file.size > 10000000) throw new Error("Selecione um JSON de até 10 MB.");
-      const parsed = parseExport(JSON.parse(await file.text()));
-      setData(parsed); setFileName(file.name);
+      if (!/\.json$/i.test(file.name) || file.size > 200000000) throw new Error("Selecione um JSON de até 200 MB.");
+      const raw = JSON.parse(await file.text());
+      if (Array.isArray(raw)) {
+        const chats = raw.filter((item) => item?.mapping && (item.id || item.conversation_id));
+        if (!chats.length) throw new Error("Nenhuma conversa encontrada na exportação.");
+        setExports(chats); setFileName(file.name);
+      } else { setData(parseExport(raw)); setFileName(file.name); }
     } catch (e) { setError(e.message || "Não consegui ler o arquivo."); }
+  }
+
+  function prepareSelected() {
+    setError(""); setData(null); setReviewed(false);
+    const chat = exports[Number(selected)];
+    const source = validSource(sourceUrl.trim());
+    if (selected === "" || !chat || !source) { setError("Selecione o chat e cole o link original dele."); return; }
+    if (source.split("/").pop() !== String(chat.id || chat.conversation_id)) {
+      setError("O link precisa pertencer à conversa selecionada."); return;
+    }
+    try { setData(exportMessages(chat, source)); }
+    catch (err) { setError(err.message); }
   }
 
   async function save() {
@@ -120,6 +162,19 @@ export default function ImportarHistorico() {
         <label className="upload-button">Selecionar histórico JSON
           <input type="file" accept=".json,application/json" disabled={busy} onChange={readFile} />
         </label>
+        {exports.length > 0 && <div>
+          <p>Exportação lida neste dispositivo. Escolha apenas o chat do setor desejado.</p>
+          <label>Conversa da exportação
+            <select value={selected} onChange={(e) => { setSelected(e.target.value); setData(null); setReviewed(false); }}>
+              <option value="">Selecione</option>
+              {exports.map((chat, index) => <option key={index} value={String(index)}>{chat.title || "Sem título"} · {chat.id || chat.conversation_id}</option>)}
+            </select>
+          </label>
+          <label>Link original do chat no ChatGPT
+            <input type="url" value={sourceUrl} onChange={(e) => { setSourceUrl(e.target.value); setData(null); setReviewed(false); }} placeholder="https://chatgpt.com/..." />
+          </label>
+          <button type="button" onClick={prepareSelected} disabled={busy}>Preparar conversa selecionada</button>
+        </div>}
         {data && <p>{fileName} · {data.messages.length.toLocaleString("pt-BR")} mensagens</p>}
         <p className="field-hint">As datas originais não disponíveis são substituídas por uma ordem de importação. Nomes de anexos são referências. A base de conhecimento permanece separada.</p>
         <label><input type="checkbox" checked={reviewed} disabled={busy || !data} onChange={(e) => setReviewed(e.target.checked)} /> Confirmei o setor e o conteúdo.</label>
