@@ -9,6 +9,7 @@ const SECTIONS = [
   ["aparencia", "◐", "Aparência"],
   ["conhecimento", "▤", "Base de conhecimento"],
   ["modulos", "⊞", "Módulos"],
+  ["sincronizacao", "↻", "Sincronizar dados com o banco"],
   ["integracoes", "↗", "Integrações e IA"],
   ["atualizacoes", "◉", "Atualizações"]
 ];
@@ -264,6 +265,8 @@ export default function Configuracoes() {
               {modulesError ? <p className="inline-error">{modulesError}</p> : customModules.length ? <div className="module-list">{customModules.map((item)=><div key={item.id}><span>{item.icone}</span><strong>{item.nome}</strong><small>Pasta de conversas do Agente Arthur</small></div>)}</div> : <div className="settings-empty">Você ainda não criou módulos personalizados.</div>}
             </div>
           </div> : null}
+
+          {!loading && section === "sincronizacao" ? <div className="settings-section"><div className="settings-card"><h3>Sincronizar dados com o banco</h3><p>Crie uma cópia privada dos registros acessíveis e dos seus chats do Arthur.</p><a className="primary-button" href="/configuracoes/sincronizacao">Abrir sincronização</a></div></div> : null}
 
           {!loading && section === "integracoes" ? <div className="settings-section">
             <div className="section-heading"><span className="section-symbol">05</span><div><h3>Integrações e IA</h3><p>Acesse os painéis do projeto e confira a configuração dos provedores.</p></div></div>
