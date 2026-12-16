@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Shell from "./Shell";
 import AttachmentPreviews from "./AttachmentPreviews";
+import ResponseControls, { ResponseThinking } from "./ResponseControls";
+import { loadResponseMeta, saveResponseMeta } from "../lib/response-interface";
 import { supabase } from "../lib/supabase";
 
 const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes"];
@@ -158,6 +160,48 @@ function artworkDisplayContent(content) {
 }
 export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "" }) {
   const [messages, setMessages] = useState([]);
+  const [responseMeta, setResponseMeta] = useState({});
+  const [responseUserId, setResponseUserId] = useState("");
+  const [savedOpen, setSavedOpen] = useState(false);
+  const [savedSnippets, setSavedSnippets] = useState({});
+  const [jumpRequest, setJumpRequest] = useState("");
+  const workSteps = useRef([]);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const { data } = await supabase.auth.getSession();
+      const uid = data?.session?.user?.id;
+      if (!uid || !active) return;
+      const meta = await loadResponseMeta(uid);
+      if (active) { setResponseUserId(uid); setResponseMeta(meta); }
+    })().catch(() => {});
+    return () => { active = false; };
+  }, []);
+  async function updateResponseMeta(requestId, conversation, patch, uid = responseUserId) {
+    if (!requestId || !uid) return false;
+    setResponseMeta((old) => ({ ...old, [requestId]: { ...old[requestId], ...patch, conversationId: conversation, updatedAt: Date.now() } }));
+    return saveResponseMeta(uid, requestId, conversation, patch);
+  }
+  useEffect(() => {
+    if (!jumpRequest) return;
+    const element = document.getElementById("response-" + jumpRequest);
+    if (element) { element.scrollIntoView({ block: "center", behavior: "smooth" }); setJumpRequest(""); }
+  }, [jumpRequest, messages]);
+  useEffect(() => {
+    if (!savedOpen) return;
+    let active = true;
+    const ids = Object.keys(responseMeta).filter((id) => responseMeta[id].saved);
+    if (!ids.length) { setSavedSnippets({}); return; }
+    (async () => {
+      const snippets = {};
+      for (let index = 0; index < ids.length; index += 100) {
+        const { data } = await supabase.from("arthur_mensagens").select("request_id,conteudo").eq("papel", "assistant").in("request_id", ids.slice(index, index + 100));
+        for (const row of data || []) snippets[row.request_id] = String(row.conteudo || "").replace(/[*#]/g, "").slice(0, 90);
+      }
+      if (active) setSavedSnippets(snippets);
+    })().catch(() => {});
+    return () => { active = false; };
+  }, [savedOpen, responseMeta]);
   const [conversations, setConversations] = useState([]);
   const [customFolders, setCustomFolders] = useState([]);
   const [text, setText] = useState("");
@@ -269,6 +313,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
 
   function reportProgress(message) {
     const next = String(message || "Trabalhando nisso…");
+    const label = readableProgress(next);
+    if (workSteps.current[workSteps.current.length - 1] !== label) workSteps.current = [...workSteps.current, label].slice(-20);
     setProgress(next);
     setProgressSteps((old) => old[old.length - 1] === next ? old : [...old, next].slice(-10));
   }
@@ -277,7 +323,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const rows = [];
     for (let offset = 0; ; offset += 500) {
       const { data, error: loadError } = await supabase.from("arthur_mensagens")
-        .select("id,papel,conteudo,anexo,criado_em").eq("conversa_id", id)
+        .select("id,request_id,papel,conteudo,anexo,criado_em").eq("conversa_id", id)
         .order("criado_em", { ascending: true }).order("id", { ascending: true }).range(offset, offset + 499);
       if (loadError) throw loadError;
       rows.push(...(data || []));
@@ -288,7 +334,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
       const stored = (Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
       const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath }));
-      return { role: row.papel, content: row.conteudo, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
+      return { role: row.papel, requestId: row.request_id, content: row.conteudo, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
     }));
   }, []);
 
@@ -454,6 +500,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     if (listening || transcribing || micStarting) return;
     const prompt = text.trim() || (files.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
     if (!prompt || busy || switching) return;
+    const started = performance.now();
+    workSteps.current = [];
     const upload = files;
     const fileNames = upload.map((item) => item.name).join(", ");
     const userMessage = { role: "user", content: prompt, fileName: fileNames || null, attachments: upload.map(({ name, mimeType, previewUrl }) => ({ name, mimeType, previewUrl })) };
@@ -471,6 +519,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
       const userId = sessionData?.session?.user?.id;
+      if (userId) setResponseUserId(userId);
       if (sessionError || !token || !userId) throw new Error("Sua sessão expirou. Entre novamente no Arthur.");
 
       let attachments = [];
@@ -511,7 +560,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         body: JSON.stringify({ requestId, conversationId, conversationTitle, folder: folderName, message: prompt, history: previous, attachment: artMode ? null : (attachments[0] || null), attachments: artMode ? attachments : undefined })
       });
       const result = await readAgentStream(response);
-      setMessages((old) => [...old, { role: "assistant", content: result.answer || "Não recebi uma resposta." }]);
+      const seconds = Math.max(1, Math.round((performance.now() - started) / 1000));
+      setMessages((old) => [...old, { role: "assistant", requestId, content: result.answer || "Não recebi uma resposta." }]);
+      if (result.historySaved !== false) {
+        await updateResponseMeta(requestId, conversationId, { seconds, steps: workSteps.current }, userId);
+      }
       if (result.historySaved === false) setHistoryWarning(artMode ? "O parecer chegou, mas não foi gravado no histórico compartilhado. Execute a migração 04_arthur_conferencias_arte.sql no Supabase e tente novamente." : "A resposta chegou, mas o histórico não foi salvo. Confira se a migração do Supabase foi executada.");
       setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item).sort((a, b) => b.atualizado_em.localeCompare(a.atualizado_em)));
     } catch (e) {
@@ -526,6 +579,14 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     } finally { setBusy(false); setProgress(""); setProgressSteps([]); setProgressOpen(false); }
   }
 
+  async function goToResponse(requestId, targetConversation) {
+    setSavedOpen(false); setMobileSidebarOpen(false);
+    if (targetConversation !== conversationId) await openConversation(targetConversation);
+    setJumpRequest(requestId);
+  }
+  const pinnedResponses = Object.entries(responseMeta).filter(([, value]) => value.pinned && value.conversationId === conversationId);
+  const savedResponses = Object.entries(responseMeta).filter(([, value]) => value.saved).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+
   const visibleConversations = lockFolder
     ? conversations.filter((item) => (item.pasta || FOLDERS[0]) === initialFolder)
     : selectedFolder === ALL_FOLDERS ? conversations : conversations.filter((item) => (item.pasta || FOLDERS[0]) === selectedFolder);
@@ -535,6 +596,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
         {mobileSidebarOpen ? <button type="button" className="mobile-sidebar-overlay" aria-label="Fechar histórico" onClick={() => setMobileSidebarOpen(false)} /> : null}
         <aside className={"chat-sidebar " + (mobileSidebarOpen ? "mobile-visible" : "")}>
+          <button type="button" className="saved-responses-button" onClick={() => setSavedOpen(!savedOpen)} aria-expanded={savedOpen}>🔖 Mensagens salvas {savedResponses.length ? `(${savedResponses.length})` : ""}</button>
+          {savedOpen && <div className="saved-response-list">
+            {savedResponses.length ? savedResponses.map(([id, value]) => <button type="button" key={id} onClick={() => goToResponse(id, value.conversationId)} disabled={busy || switching}>
+              <strong>{conversations.find((item) => item.id === value.conversationId)?.titulo || "Conversa salva"}</strong><small>{savedSnippets[id] || "Abrir resposta"}</small>
+            </button>) : <small>Nenhuma mensagem salva ainda.</small>}
+          </div>}
           <button type="button" className={"new-chat " + (artMode ? "art-new-chat" : "")} onClick={() => createConversation()} disabled={busy || switching}>{artMode ? "＋ Nova conferência" : "＋ Nova conversa"}</button>
           {!lockFolder ? <><div className="chat-list-label">Pastas</div>
           <div className="folder-list">
@@ -574,15 +641,22 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           </div>}
           {historyWarning && <div className="history-warning">{historyWarning}</div>}
           {pendingSyncCount > 0 && <div className="history-warning"><a href={"/configuracoes/importar-historico?pendente=" + encodeURIComponent(conversationId)}>Sincronizar {pendingSyncCount} mensagens novas</a></div>}
+          {pinnedResponses.length > 0 && <div className="pinned-responses">
+            <strong>📌 Fixadas</strong>{pinnedResponses.map(([id]) => <button key={id} type="button" onClick={() => setJumpRequest(id)}>
+              {String(messages.find((m) => m.requestId === id)?.content || "Resposta fixada").replace(/[*#]/g, "").slice(0, 65)}
+            </button>)}
+          </div>}
           <div ref={scrollRef} aria-live="polite" className="message-list">
             {!artMode && !messages.length && <div className="mobile-empty-state"><div className="empty-mark">A</div><strong>Arthur 3.0</strong><span>Escolha por onde quer começar</span><div className="empty-actions"><button type="button" onClick={() => setMobileModulePickerOpen(true)}>Escolher módulo</button><button type="button" onClick={() => createConversation()}>＋ Novo chat</button></div></div>}
             {messages.map((message, index) => {
               const artworkFailure = artMode && message.role === "assistant" && index > 0 && isArtworkProviderError(message.content);
               const artworkResult = artMode && message.role === "assistant" && index > 0 && !artworkFailure;
-              return <div key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
+              return <div id={message.role === "assistant" && message.requestId ? "response-" + message.requestId : undefined} key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
+                {message.role === "assistant" && <ResponseThinking meta={responseMeta[message.requestId] || {}} />}
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
                 <div>{message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
+                {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
               </div>;
             })}
             {(busy || switching) && <div className={`working ${progressOpen ? "expanded" : ""}`} aria-live="polite">
@@ -620,6 +694,14 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       <style jsx>{`
         .agent-layout{height:calc(100vh - 146px);min-height:540px;display:grid;grid-template-columns:252px minmax(0,1fr);gap:12px;color:#ececf1}
         .chat-sidebar,.chat-panel{min-height:0;border:1px solid #282a31;border-radius:14px;background:#111318;overflow:hidden}
+        .saved-responses-button{border:0;background:transparent;color:inherit;text-align:left;padding:8px 10px;cursor:pointer;font:inherit;font-size:12px;margin-bottom:5px}
+        .saved-response-list{display:flex;flex-direction:column;gap:4px;max-height:30%;overflow:auto;margin-bottom:8px}
+        .saved-response-list button{display:flex;flex-direction:column;gap:3px;text-align:left;border:1px solid #8884;border-radius:8px;background:#8881;color:inherit;padding:8px;cursor:pointer;min-width:0}
+        .saved-response-list strong,.saved-response-list small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+        .saved-response-list small{opacity:.7;padding:3px}
+        .pinned-responses{display:flex;align-items:center;gap:7px;overflow:auto;padding:8px 14px;border-bottom:1px solid #8884;font-size:11px;flex:none}
+        .pinned-responses strong{white-space:nowrap}
+        .pinned-responses button{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#8882;color:inherit;border:1px solid #8884;border-radius:8px;padding:5px 8px;cursor:pointer;font:inherit}
         .chat-sidebar{display:flex;flex-direction:column;padding:12px;background:#101115}
         .new-chat{width:100%;text-align:left;background:#191a20;color:#ececf1;border:1px solid #30323a;border-radius:10px;padding:10px 12px;cursor:pointer;font:inherit;font-size:13px;transition:background .16s,border-color .16s}
         .new-chat:hover,.chat-item:hover,.folder-item:hover{background:#202127}
