@@ -1,0 +1,132 @@
+"use client";
+
+import { useState } from "react";
+import Shell from "../../../components/Shell";
+import { supabase } from "../../../lib/supabase";
+import { CHATGPT_SECTORS } from "../../../lib/chatgpt-import";
+
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+async function hash(value) {
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
+}
+function uuid(value) {
+  const h = value.slice(0, 32).split("");
+  h[12] = "4";
+  h[16] = "8";
+  const s = h.join("");
+  return [s.slice(0, 8), s.slice(8, 12), s.slice(12, 16), s.slice(16, 20), s.slice(20)].join("-");
+}
+function validSource(value) {
+  try {
+    const u = new URL(value);
+    if (u.protocol !== "https:" || !["chatgpt.com", "chat.openai.com"].includes(u.hostname) || u.port || u.username || u.password) return "";
+    if (!/^\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+\/?$/.test(u.pathname)) return "";
+    return "https://chatgpt.com" + u.pathname.replace(/\/$/, "");
+  } catch { return ""; }
+}
+function parseExport(raw) {
+  const source = validSource(raw?.source);
+  if (!source || !Array.isArray(raw?.messages) || !raw.messages.length || raw.messages.length > 20000) {
+    throw new Error("O arquivo precisa conter a origem e uma lista válida de mensagens.");
+  }
+  const messages = raw.messages.map((m) => {
+    if (!["user", "assistant"].includes(m?.role) || typeof m.text !== "string" || m.text.length > 200000) {
+      throw new Error("Há uma mensagem inválida no arquivo.");
+    }
+    const files = Array.isArray(m.files) ? m.files.filter((f) => typeof f === "string").slice(0, 50).map((f) => f.slice(0, 300)) : [];
+    return { role: m.role, text: m.text, files };
+  }).filter((m) => m.text.trim() || m.files.length);
+  if (!messages.length) throw new Error("Nenhuma mensagem válida foi encontrada.");
+  return { source, messages, capturedAt: typeof raw.captured_at === "string" ? raw.captured_at.slice(0, 40) : "" };
+}
+
+export default function ImportarHistorico() {
+  const [sector, setSector] = useState("financeiro");
+  const [data, setData] = useState(null);
+  const [fileName, setFileName] = useState("");
+  const [reviewed, setReviewed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [error, setError] = useState("");
+
+  async function readFile(event) {
+    const file = event.target.files?.[0];
+    setData(null); setReviewed(false); setError(""); setProgress(""); setFileName("");
+    if (!file) return;
+    try {
+      if (!/\.json$/i.test(file.name) || file.size > 10000000) throw new Error("Selecione um JSON de até 10 MB.");
+      const parsed = parseExport(JSON.parse(await file.text()));
+      setData(parsed); setFileName(file.name);
+    } catch (e) { setError(e.message || "Não consegui ler o arquivo."); }
+  }
+
+  async function save() {
+    if (!data || !reviewed || busy) return;
+    setBusy(true); setError(""); setProgress("Verificando a sessão…");
+    try {
+      const { data: auth, error: authError } = await supabase.auth.getUser();
+      if (authError || !auth?.user) throw new Error("Entre novamente no Arthur.");
+      const userId = auth.user.id;
+      const id = uuid(await hash("chatgpt-conversation-v1|" + userId + "|" + data.source));
+      const folder = CHATGPT_SECTORS[sector].folder;
+      const { error: chatError } = await supabase.from("arthur_conversas").upsert({
+        id, usuario_id: userId, titulo: folder + " · Histórico ChatGPT", pasta: folder
+      }, { onConflict: "id", ignoreDuplicates: true });
+      if (chatError) throw new Error(chatError.message);
+      const occurrences = new Map();
+      let batch = [], bytes = 0, saved = 0;
+      async function flush() {
+        if (!batch.length) return;
+        const { error: messageError } = await supabase.from("arthur_mensagens").upsert(batch, {
+          onConflict: "request_id,papel", ignoreDuplicates: true
+        });
+        if (messageError) throw new Error(messageError.message);
+        saved += batch.length; batch = []; bytes = 0;
+        setProgress("Processadas " + saved.toLocaleString("pt-BR") + " de " + data.messages.length.toLocaleString("pt-BR") + " mensagens…");
+      }
+      for (let i = 0; i < data.messages.length; i++) {
+        const m = data.messages[i];
+        const fingerprint = await hash(JSON.stringify([m.role, m.text, m.files]));
+        const occurrence = occurrences.get(fingerprint) || 0;
+        occurrences.set(fingerprint, occurrence + 1);
+        const requestId = "chatgpt:" + await hash([userId, data.source, fingerprint, occurrence].join("|"));
+        const row = {
+          conversa_id: id, usuario_id: userId, request_id: requestId, papel: m.role,
+          conteudo: m.text || "Anexo citado no histórico",
+          anexo: { filename: m.files.join(", ") || null, arquivos_citados: m.files, origem: "ChatGPT", sourceUrl: data.source, capturedAt: data.capturedAt, ordem_importada: i, data_sintetica: true },
+          criado_em: new Date(Date.UTC(2000, 0, 1) + i * 1000).toISOString()
+        };
+        const size = JSON.stringify(row).length;
+        if (batch.length && (batch.length >= 80 || bytes + size > 180000)) await flush();
+        batch.push(row); bytes += size;
+      }
+      await flush();
+      setProgress("Histórico processado. Abra Agente Arthur e selecione a pasta " + folder + ".");
+      setReviewed(false);
+    } catch (e) {
+      setError("A importação pode ter sido parcial. Repetir o mesmo arquivo preserva os registros já importados. " + (e.message || ""));
+    } finally { setBusy(false); }
+  }
+
+  return <Shell titulo="Importar histórico dos chats" sub="Crie uma conversa por setor com as mensagens disponíveis no arquivo.">
+    <div className="settings-section">
+      <a className="subtle-button" href="/configuracoes">Voltar às configurações</a>
+      <div className="settings-card">
+        <label>Setor
+          <select value={sector} disabled={busy} onChange={(e) => { setSector(e.target.value); setReviewed(false); setProgress(""); }}>
+            {Object.entries(CHATGPT_SECTORS).map(([key, s]) => <option key={key} value={key}>{s.folder}</option>)}
+          </select>
+        </label>
+        <label className="upload-button">Selecionar histórico JSON
+          <input type="file" accept=".json,application/json" disabled={busy} onChange={readFile} />
+        </label>
+        {data && <p>{fileName} · {data.messages.length.toLocaleString("pt-BR")} mensagens</p>}
+        <p className="field-hint">As datas originais não disponíveis são substituídas por uma ordem de importação. Nomes de anexos são referências. A base de conhecimento permanece separada.</p>
+        <label><input type="checkbox" checked={reviewed} disabled={busy || !data} onChange={(e) => setReviewed(e.target.checked)} /> Confirmei o setor e o conteúdo.</label>
+        <button type="button" className="primary-button" disabled={!data || !reviewed || busy} onClick={save}>{busy ? "Importando…" : "Salvar conversa"}</button>
+        {progress && <p role="status">{progress}</p>}
+        {error && <p className="inline-error" role="alert">{error}</p>}
+      </div>
+    </div>
+  </Shell>;
+}
