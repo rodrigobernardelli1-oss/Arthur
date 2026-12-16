@@ -246,7 +246,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       timerRef.current = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 120000);
     } catch (err) {
       streamRef.current?.getTracks().forEach((track) => track.stop());
-      setMicError(err.name === "NotAllowedError" ? "Permita o microfone no navegador." : "Não foi possível acessar o microfone.");
+      setMicError(({ NotAllowedError: "Permita o microfone nas configurações do navegador.", NotReadableError: "O microfone está ocupado ou indisponível. Feche outros aplicativos de áudio e tente novamente.", NotFoundError: "Nenhum microfone foi encontrado.", SecurityError: "Abra o Arthur em uma aba HTTPS do navegador." })[err.name] || "Falha ao acessar o microfone. Tente gravar pelo dispositivo.");
     } finally { if (mountedRef.current) setMicStarting(false); }
   }
   const scrollRef = useRef(null);
@@ -581,6 +581,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
             </div>
             {listening && <div role="status">Gravando… toque no microfone para parar.</div>}
             {transcribing && <div role="status">Transcrevendo áudio…</div>}
+            {micError && <label className="audio-fallback">Gravar ou escolher áudio do dispositivo<input type="file" accept="audio/*" capture="user" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (!file) return; if (file.size > 4 * 1024 * 1024) { setMicError("Áudio acima de 4 MB."); return; } const type = /\.(m4a|mp4)$/i.test(file.name) ? "audio/mp4" : (file.type || "audio/webm").split(";")[0]; audioRef.current = new Blob([file], { type }); void transcribeAudio(); }} /></label>}
             {micError && audioRef.current && <button type="button" onClick={transcribeAudio} disabled={transcribing}>Tentar transcrever novamente</button>}
             {micError && <div role="alert" className="error-text">{micError}</div>}
             {error && <div role="alert" className="error-text">{error}</div>}
@@ -638,6 +639,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         @keyframes pulse{50%{opacity:.3;transform:scale(.75)}}
         .spinner{width:15px;height:15px;border:2px solid #3b3d45;border-top-color:#d0d0d7;border-radius:50%;animation:spin .8s linear infinite;flex:none}
         @keyframes spin{to{transform:rotate(360deg)}}
+        .audio-fallback{display:inline-flex;position:relative;cursor:pointer;text-decoration:underline;font-size:12px;padding:6px}.audio-fallback input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
         .voice-input{position:relative}.voice-input textarea{box-sizing:border-box;padding-right:48px!important}.voice-button{position:absolute;right:9px;bottom:10px;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:#989aa5;cursor:pointer}.voice-button:hover{background:#30323a;color:#fff}.voice-button.recording{background:#b83a49;color:white}.voice-button:disabled{opacity:.5;cursor:wait}:global(html[data-theme="light"]) .voice-button{color:#535761}
         .composer{border-top:1px solid #24252c;padding:13px clamp(14px,2vw,24px) 12px;background:#111318}
         textarea{width:100%;min-height:64px;resize:vertical;background:#1b1c22;color:#ededf0;border:1px solid #34363e;border-radius:16px;padding:14px 16px;font:inherit;font-size:13.5px;line-height:1.55;outline:none;transition:border-color .15s,box-shadow .15s}
@@ -697,6 +699,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         @media(max-width:900px){.agent-layout{grid-template-columns:220px minmax(0,1fr);gap:9px}}
         @media(max-width:900px){.agent-layout{grid-template-columns:220px minmax(0,1fr);gap:9px}}
         @media(max-width:760px){
+          .voice-input{display:block;min-width:0;width:100%}.voice-input .voice-button{display:grid!important;place-items:center;z-index:2;right:8px;bottom:10px;width:38px;height:38px;background:var(--panel-soft,#292b32);color:var(--text,#eee)}.voice-input textarea{padding-right:54px!important}
           .agent-layout{position:relative;display:block;width:100%;height:calc(100dvh - 150px);min-height:360px;max-height:calc(100dvh - 125px);grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);gap:0;overflow:visible}
           .chat-sidebar{display:none;position:fixed;left:8px;top:max(58px,env(safe-area-inset-top));bottom:max(10px,env(safe-area-inset-bottom));width:min(88vw,320px);max-height:none;height:auto;padding:10px;z-index:41;border-radius:13px;box-shadow:0 18px 50px #0008}
           .chat-sidebar.mobile-visible{display:flex}
