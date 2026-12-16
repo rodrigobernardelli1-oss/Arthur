@@ -187,10 +187,20 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
 
   const loadConversationMessages = useCallback(async (id) => {
-    const { data, error: loadError } = await supabase.from("arthur_mensagens")
-      .select("papel,conteudo,anexo,criado_em").eq("conversa_id", id).order("criado_em", { ascending: true }).limit(500);
-    if (loadError) throw loadError;
-    setMessages(data?.length ? data.map((row) => ({ role: row.papel, content: row.conteudo, fileName: Array.isArray(row.anexo) ? row.anexo.map((item) => item.filename).filter(Boolean).join(", ") || null : row.anexo?.filename || null })) : []);
+    const rows = [];
+    for (let offset = 0; ; offset += 500) {
+      const { data, error: loadError } = await supabase.from("arthur_mensagens")
+        .select("id,papel,conteudo,anexo,criado_em").eq("conversa_id", id)
+        .order("criado_em", { ascending: true }).order("id", { ascending: true }).range(offset, offset + 499);
+      if (loadError) throw loadError;
+      rows.push(...(data || []));
+      if (!data || data.length < 500) break;
+    }
+    setMessages(rows.map((row) => {
+      const source = row.anexo?.origem === "ChatGPT" ? row.anexo?.sourceUrl : "";
+      const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
+      return { role: row.papel, content: row.conteudo, sourceUrl, fileName: Array.isArray(row.anexo) ? row.anexo.map((item) => item.filename).filter(Boolean).join(", ") || null : row.anexo?.filename || null };
+    }));
   }, []);
 
   const refreshConversations = useCallback(async (preferredId) => {
@@ -426,7 +436,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
         {mobileSidebarOpen ? <button type="button" className="mobile-sidebar-overlay" aria-label="Fechar histórico" onClick={() => setMobileSidebarOpen(false)} /> : null}
         <aside className={"chat-sidebar " + (mobileSidebarOpen ? "mobile-visible" : "")}>
-          <button type="button" className={"new-chat " + (artMode ? "art-new-chat" : "")} onClick={createConversation} disabled={busy || switching}>{artMode ? "＋ Nova conferência" : "＋ Nova conversa"}</button>
+          <button type="button" className={"new-chat " + (artMode ? "art-new-chat" : "")} onClick={() => createConversation()} disabled={busy || switching}>{artMode ? "＋ Nova conferência" : "＋ Nova conversa"}</button>
           {!lockFolder ? <><div className="chat-list-label">Pastas</div>
           <div className="folder-list">
             <button type="button" className={`folder-item ${selectedFolder === ALL_FOLDERS ? "active" : ""}`} onClick={() => chooseFolder(ALL_FOLDERS)} disabled={busy || switching}>Todas as pastas</button>
@@ -464,6 +474,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
             <div className="art-legend"><span className="legend-title">Legenda do parecer</span><span><b className="dot red"></b> Erro crítico · não liberar</span><span><b className="dot yellow"></b> Atenção · confirmar</span><span><b className="dot green"></b> Conferido · corresponde</span></div>
           </div>}
           {historyWarning && <div className="history-warning">{historyWarning}</div>}
+          {messages[0]?.sourceUrl && <div className="history-warning">Histórico importado · <a href={messages[0].sourceUrl} target="_blank" rel="noreferrer">Abrir conversa no ChatGPT ↗</a> · Datas de importação não representam as datas originais.</div>}
           <div ref={scrollRef} aria-live="polite" className="message-list">
             {!artMode && !messages.length && <div className="mobile-empty-state"><div className="empty-mark">A</div><strong>Arthur 3.0</strong><span>Escolha por onde quer começar</span><div className="empty-actions"><button type="button" onClick={() => setMobileModulePickerOpen(true)}>Escolher módulo</button><button type="button" onClick={() => createConversation()}>＋ Novo chat</button></div></div>}
             {messages.map((message, index) => {
