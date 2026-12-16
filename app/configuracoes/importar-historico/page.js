@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { checkUpdates, pendingOperation } from "../../../lib/chatgpt-sync";
 import Shell from "../../../components/Shell";
 import { supabase } from "../../../lib/supabase";
 import { CHATGPT_SECTORS } from "../../../lib/chatgpt-import";
@@ -74,6 +75,48 @@ export default function ImportarHistorico() {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
+  const [comparison, setComparison] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState("");
+
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("pendente");
+    if (!id) return;
+    let active = true;
+    (async () => {
+      try {
+        const { data: auth } = await supabase.auth.getUser();
+        const item = await pendingOperation("get", id);
+        if (!active) return;
+        if (!item || !auth?.user || item.user !== auth.user.id) {
+          setError("Atualização não disponível neste dispositivo ou nesta conta."); return;
+        }
+        setSector(item.sector); setData(item.data); setFileName("Atualização preparada");
+      } catch { if (active) setError("Não foi possível abrir a atualização preparada."); }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    setComparison(null); setCheckError("");
+    if (!data) { setChecking(false); return; }
+    let active = true;
+    setChecking(true);
+    (async () => {
+      try {
+        const result = await checkUpdates(supabase, data);
+        if (!active) return;
+        if (result.exists && result.count > 0) {
+          await pendingOperation("put", result.id, { user: result.user, data, sector });
+          if (!active) return;
+          window.localStorage.setItem("arthur-sync-pending:" + result.id, String(result.count));
+        }
+        if (active) setComparison(result);
+      } catch (e) { if (active) setCheckError(e.message || "Não foi possível comparar o histórico."); }
+      finally { if (active) setChecking(false); }
+    })();
+    return () => { active = false; };
+  }, [data, sector]);
 
   async function readFile(event) {
     const file = event.target.files?.[0];
@@ -143,7 +186,10 @@ export default function ImportarHistorico() {
         batch.push(row); bytes += size;
       }
       await flush();
-      setProgress("Histórico processado. Abra Agente Arthur e selecione a pasta " + folder + ".");
+      await pendingOperation("delete", id).catch(() => {});
+      window.localStorage.removeItem("arthur-sync-pending:" + id);
+      setComparison({ id, user: userId, exists: true, count: 0 });
+      setProgress("Histórico atualizado. Abra Agente Arthur e selecione a pasta " + folder + ".");
       setReviewed(false);
     } catch (e) {
       setError("A importação pode ter sido parcial. Repetir o mesmo arquivo preserva os registros já importados. " + (e.message || ""));
@@ -178,7 +224,11 @@ export default function ImportarHistorico() {
         {data && <p>{fileName} · {data.messages.length.toLocaleString("pt-BR")} mensagens</p>}
         <p className="field-hint">As datas originais não disponíveis são substituídas por uma ordem de importação. Nomes de anexos são referências. A base de conhecimento permanece separada.</p>
         <label><input type="checkbox" checked={reviewed} disabled={busy || !data} onChange={(e) => setReviewed(e.target.checked)} /> Confirmei o setor e o conteúdo.</label>
-        <button type="button" className="primary-button" disabled={!data || !reviewed || busy} onClick={save}>{busy ? "Importando…" : "Salvar conversa"}</button>
+        {checking && <p role="status">Comparando com o histórico salvo…</p>}
+        {checkError && <p className="inline-error" role="alert">{checkError}</p>}
+        {comparison?.exists && <p role="status">{comparison.count ? comparison.count + " mensagens novas encontradas." : "Nenhuma mensagem nova neste arquivo."}</p>}
+        {(!comparison?.exists || comparison.count > 0) && <button type="button" className="primary-button" disabled={!data || !reviewed || busy || checking || !comparison} onClick={save}>{busy ? "Importando…" : comparison?.exists ? "Sincronizar " + comparison.count + " mensagens novas" : "Salvar conversa"}</button>}
+        <p className="field-hint">Para verificar novidades no ChatGPT, selecione uma exportação atualizada. O link sozinho não permite consultar a conversa privada.</p>
         {progress && <p role="status">{progress}</p>}
         {error && <p className="inline-error" role="alert">{error}</p>}
       </div>

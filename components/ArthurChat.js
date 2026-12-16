@@ -169,6 +169,14 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [error, setError] = useState("");
   const [historyWarning, setHistoryWarning] = useState("");
   const [conversationId, setConversationId] = useState("");
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  useEffect(() => {
+    const refresh = () => setPendingSyncCount(conversationId ? Number(window.localStorage.getItem("arthur-sync-pending:" + conversationId) || 0) : 0);
+    refresh();
+    window.addEventListener("focus", refresh);
+    window.addEventListener("storage", refresh);
+    return () => { window.removeEventListener("focus", refresh); window.removeEventListener("storage", refresh); };
+  }, [conversationId]);
   const [selectedFolder, setSelectedFolder] = useState(initialFolder);
   const [editingId, setEditingId] = useState("");
   const [editingTitle, setEditingTitle] = useState("");
@@ -550,7 +558,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
             <div className="art-legend"><span className="legend-title">Legenda do parecer</span><span><b className="dot red"></b> Erro crítico · não liberar</span><span><b className="dot yellow"></b> Atenção · confirmar</span><span><b className="dot green"></b> Conferido · corresponde</span></div>
           </div>}
           {historyWarning && <div className="history-warning">{historyWarning}</div>}
-          {messages[0]?.sourceUrl && <div className="history-warning">Histórico importado · <a href={messages[0].sourceUrl} target="_blank" rel="noreferrer">Abrir conversa no ChatGPT ↗</a> · Datas de importação não representam as datas originais.</div>}
+          {pendingSyncCount > 0 && <div className="history-warning"><a href={"/configuracoes/importar-historico?pendente=" + encodeURIComponent(conversationId)}>Sincronizar {pendingSyncCount} mensagens novas</a></div>}
           <div ref={scrollRef} aria-live="polite" className="message-list">
             {!artMode && !messages.length && <div className="mobile-empty-state"><div className="empty-mark">A</div><strong>Arthur 3.0</strong><span>Escolha por onde quer começar</span><div className="empty-actions"><button type="button" onClick={() => setMobileModulePickerOpen(true)}>Escolher módulo</button><button type="button" onClick={() => createConversation()}>＋ Novo chat</button></div></div>}
             {messages.map((message, index) => {
