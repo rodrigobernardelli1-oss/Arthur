@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Shell from "./Shell";
 import MetaFunnel from "./MetaFunnel";
+import MetaManager from "./MetaManager";
 import { supabase } from "../lib/supabase";
 
 const RANGES = [
@@ -10,7 +11,8 @@ const RANGES = [
   ["yesterday", "Ontem"],
   ["last_7d", "Últimos 7 dias"],
   ["last_30d", "Últimos 30 dias"],
-  ["this_month", "Este mês"]
+  ["this_month", "Este mês"],
+  ["custom", "Selecionar datas"]
 ];
 
 const brl = (value, currency = "BRL") => Number(value || 0).toLocaleString("pt-BR", { style: "currency", currency: currency || "BRL" });
@@ -38,12 +40,13 @@ function MetaMark() {
 }
 
 export default function MetaAdsDashboard() {
-  const [range, setRange] = useState("last_7d");
+  const [range, setRange] = useState("today");
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  const [since,setSince]=useState(today), [until,setUntil]=useState(today);
+  const sequence=useRef(0);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
   const [daysAhead, setDaysAhead] = useState(7);
   const [availableFunds, setAvailableFunds] = useState("");
   const [updatedAt, setUpdatedAt] = useState("");
@@ -52,25 +55,38 @@ export default function MetaAdsDashboard() {
     try { setAvailableFunds(window.localStorage.getItem("arthur-meta-available-funds") || ""); } catch {}
   }, []);
 
-  async function load() {
-    setLoading(true);
+  const load=useCallback(async (silent=false) => {
+    if(range==="custom" && (!since || !until || since>until)) return;
+    const request=++sequence.current;
+    if(!silent) setLoading(true);
     setError("");
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
       if (!token) throw new Error("Entre novamente no Arthur.");
-      const response = await fetch("/api/meta-ads?range=" + encodeURIComponent(range), { cache: "no-store", headers: { Authorization: "Bearer " + token } });
+      const params=new URLSearchParams({range,...(range==="custom"?{since,until}:{})});
+      const response = await fetch("/api/meta-ads?"+params, { cache: "no-store", headers: { Authorization: "Bearer " + token } });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Não consegui consultar a Meta.");
+      if(request!==sequence.current) return;
       setData(result);
       setUpdatedAt(new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }));
     } catch (e) {
+      if(request!==sequence.current) return;
       setError(e.message || "Falha ao carregar as campanhas.");
-      setData(null);
-    } finally { setLoading(false); }
-  }
+      if(!silent) setData(null);
+    } finally { if(request===sequence.current) setLoading(false); }
+  },[range,since,until]);
 
-  useEffect(() => { load(); }, [range]);
+  useEffect(() => {
+    load();
+    return ()=>{sequence.current++;};
+  }, [load]);
+  useEffect(() => {
+    if(range!=="today") return;
+    const timer=setInterval(()=>{if(document.visibilityState==="visible") load(true);},60000);
+    return ()=>clearInterval(timer);
+  },[range,load]);
 
   function changeAvailableFunds(value) {
     setAvailableFunds(value);
@@ -81,13 +97,6 @@ export default function MetaAdsDashboard() {
   const daily = data?.daily || [];
   const account = data?.account || {};
   const currency = account.currency || "BRL";
-
-  const filteredCampaigns = useMemo(() => campaigns.filter((campaign) => {
-    const textMatch = !query || String(campaign.name || "").toLowerCase().includes(query.toLowerCase());
-    const status = String(campaign.effective_status || campaign.status || "").toLowerCase();
-    const statusMatch = statusFilter === "all" || (statusFilter === "active" ? status === "active" : status !== "active");
-    return textMatch && statusMatch;
-  }), [campaigns, query, statusFilter]);
 
   const totals = useMemo(() => campaigns.reduce((sum, row) => {
     sum.spend += Number(row.spend || 0);
@@ -100,7 +109,7 @@ export default function MetaAdsDashboard() {
 
   const ctr = totals.impressions ? totals.clicks / totals.impressions * 100 : 0;
   const roas = totals.spend ? totals.revenue / totals.spend : 0;
-  const rangeDays = range === "today" || range === "yesterday" ? 1 : range === "last_30d" ? 30 : range === "this_month" ? new Date().getDate() : 7;
+  const rangeDays = range === "today" || range === "yesterday" ? 1 : range === "last_30d" ? 30 : range === "this_month" ? new Date().getDate() : range === "custom" ? Math.max(1, Math.round((Date.parse(until)-Date.parse(since))/86400000)+1) : 7;
   const dailyBudget = campaigns.reduce((sum, row) => {
     const status = String(row.effective_status || row.status || "").toLowerCase();
     return sum + (status === "active" ? Number(row.daily_budget || 0) : 0);
@@ -116,8 +125,10 @@ export default function MetaAdsDashboard() {
       <section className="meta-hero">
         <div className="meta-hero-brand"><div className="meta-logo-box"><MetaMark /></div><div><strong>Central de campanhas</strong><span>Meta Ads · Facebook e Instagram</span></div></div>
         <div className="meta-controls">
+          {range==="today" && data?.connected && !error && <span className="meta-live-indicator"><i/> Ao vivo · 60s</span>}
           <select aria-label="Período do relatório" value={range} onChange={(event) => setRange(event.target.value)}>{RANGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
-          <button type="button" className="meta-refresh" onClick={load} disabled={loading}>{loading ? "Atualizando…" : "↻ Atualizar"}</button>
+          {range==="custom" && <><input aria-label="Data inicial" type="date" value={since} max={until} onChange={e=>setSince(e.target.value)}/><input aria-label="Data final" type="date" value={until} min={since} onChange={e=>setUntil(e.target.value)}/></>}
+          <button type="button" className="meta-refresh" onClick={()=>load()} disabled={loading}>{loading ? "Atualizando…" : "↻ Atualizar"}</button>
         </div>
       </section>
 
@@ -129,7 +140,7 @@ export default function MetaAdsDashboard() {
           <li><b>2</b><span>Gere um token de longa duração (preferencialmente de usuário do sistema) com <code>ads_read</code> e acesso à conta.</span></li>
           <li><b>3</b><span>Na Vercel, adicione <code>META_ACCESS_TOKEN</code> e <code>META_AD_ACCOUNT_ID</code> ao ambiente Production e faça redeploy.</span></li>
         </ol>
-        <p className="meta-security-note">A integração consulta campanhas e relatórios em modo de leitura. O token fica somente no servidor; nunca o cole nesta página ou no chat.</p>
+        <p className="meta-security-note">A consulta usa ads_read. Alterações exigem ads_management e autorização no Arthur. O token fica somente no servidor; nunca o cole nesta página ou no chat.</p>
       </section>}
 
       {loading && <div className="meta-loading"><span className="meta-spinner" />Conectando aos dados das campanhas…</div>}
@@ -141,7 +152,7 @@ export default function MetaAdsDashboard() {
           {updatedAt && <small>Atualizado {updatedAt}</small>}
         </section>
 
-        <MetaFunnel campaigns={campaigns} account={account} currency={currency} range={range} />
+        <MetaFunnel campaigns={campaigns} account={account} currency={currency} range={range==="custom"?since+"_"+until:range} />
 
         <section className="meta-grid">
           <article className="meta-card meta-chart-card">
@@ -170,26 +181,7 @@ export default function MetaAdsDashboard() {
           </article>
         </section>
 
-        <section className="meta-card meta-campaign-card">
-          <div className="meta-section-heading meta-campaign-heading"><div><h3>Desempenho das campanhas</h3><p>Identifique campanhas com CTR, cliques e compras atribuídas.</p></div><div className="meta-campaign-filters">
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar campanha…" aria-label="Buscar campanha" />
-            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filtrar campanhas"><option value="all">Todas</option><option value="active">Ativas</option><option value="paused">Pausadas / outras</option></select>
-          </div></div>
-          <div className="meta-table-scroll"><table className="meta-campaign-table"><thead><tr><th>Campanha</th><th>Entrega</th><th>Investimento</th><th>CTR</th><th>Cliques</th><th>Compras</th><th>Valor compras</th><th>ROAS</th><th>Leitura</th></tr></thead><tbody>
-            {filteredCampaigns.map((campaign) => {
-              const spend = Number(campaign.spend || 0);
-              const sales = purchases(campaign);
-              const revenue = purchaseValue(campaign);
-              const campaignRoas = spend ? revenue / spend : 0;
-              const campaignCtr = Number(campaign.ctr || 0);
-              const status = campaign.effective_status || campaign.status || "UNKNOWN";
-              const active = String(status).toLowerCase() === "active";
-              return <tr key={campaign.id}><td className="meta-campaign-name">{campaign.name || "Campanha sem nome"}</td><td><span className={"meta-status " + (active ? "active" : "paused")}>{String(status).replaceAll("_", " ")}</span></td><td>{brl(spend, currency)}</td><td><span className={"meta-ctr " + (campaignCtr >= 1.5 ? "good" : campaignCtr > 0 ? "review" : "")}>{percent(campaignCtr)}</span></td><td>{number(campaign.clicks)}</td><td>{sales ? <b className="meta-sale-count">{number(sales)}</b> : "—"}</td><td>{revenue ? brl(revenue, currency) : "—"}</td><td>{campaignRoas ? campaignRoas.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + "×" : "—"}</td><td>{sales > 0 ? <span className="meta-result-tag sale">Gerando compras</span> : campaignCtr >= 1.5 ? <span className="meta-result-tag click">CTR ≥ 1,5%</span> : spend > 0 ? <span className="meta-result-tag review">Revisar resultado</span> : <span className="meta-result-tag neutral">Sem entrega</span>}</td></tr>;
-            })}
-            {!filteredCampaigns.length && <tr><td colSpan="9" className="meta-no-results">Nenhuma campanha encontrada neste período/filtro.</td></tr>}
-          </tbody></table></div>
-          <div className="meta-table-note">“Compras” usa os eventos de compra atribuídos e enviados ao Meta. CTR de 1,5% é apenas um sinal de triagem; o resultado depende do objetivo, público e posicionamento da campanha.</div>
-        </section>
+        <MetaManager range={range} since={since} until={until} refreshKey={updatedAt} onChanged={()=>load(true)} />
       </>}
 
       {data?.connected && data.daily.length === 0 && <div className="meta-empty-note">A conta conectou, mas a Meta não retornou dados para o período escolhido. Tente outro intervalo.</div>}
@@ -204,7 +196,12 @@ export default function MetaAdsDashboard() {
       .meta-hero-brand strong,.meta-hero-brand span{display:block}
       .meta-hero-brand strong{font-size:15px;font-weight:650}
       .meta-hero-brand span{margin-top:3px;color:#9aacc0;font-size:12px}
-      .meta-controls{display:flex;gap:8px;align-items:center}
+      .meta-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+      .meta-controls input{background:#0f1722;color:#e6edf3;border:1px solid #33445c;border-radius:9px;padding:8px;font-size:12px}
+      .meta-live-indicator{display:inline-flex;align-items:center;gap:6px;color:#70dca5;font-size:11px;white-space:nowrap}
+      .meta-live-indicator i{width:8px;height:8px;background:#49d68e;border-radius:50%;animation:meta-pulse 1.5s infinite}
+      @keyframes meta-pulse{50%{opacity:.45;box-shadow:0 0 0 5px #49d68e25}}
+      @media(prefers-reduced-motion:reduce){.meta-live-indicator i{animation:none}}
       .meta-controls select,.meta-campaign-filters select,.meta-campaign-filters input,.meta-days-label select{background:#0f1722;color:#e6edf3;border:1px solid #33445c;border-radius:9px;padding:9px 11px;font-size:12px}
       .meta-refresh{border:1px solid #40526b;border-radius:9px;background:#1c2939;color:#eaf1f9;padding:9px 12px;cursor:pointer;font-size:12px}
       .meta-refresh:disabled{opacity:.6;cursor:wait}

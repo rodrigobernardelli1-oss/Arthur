@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { dateParams } from "../../../lib/meta-management";
 
 export const dynamic = "force-dynamic";
 
@@ -75,9 +76,10 @@ export async function GET(request) {
     }, { headers: { "Cache-Control": "no-store" } });
   }
 
-  const requestedRange = new URL(request.url).searchParams.get("range") || "last_7d";
-  const allowedRanges = new Set(["today", "yesterday", "last_7d", "last_30d", "this_month"]);
-  const datePreset = allowedRanges.has(requestedRange) ? requestedRange : "last_7d";
+  const requestUrl = new URL(request.url);
+  let dates;
+  try { dates = dateParams(requestUrl); } catch(e) { return reply(e.message, 400); }
+  const datePreset = requestUrl.searchParams.get("range") || "today";
   const base = "act_" + accountId;
 
   try {
@@ -85,13 +87,13 @@ export async function GET(request) {
       metaGet(base, { fields: "id,name,currency,account_status", limit: 1 }, token),
       metaAll(base + "/insights", {
         level: "campaign",
-        date_preset: datePreset,
+        ...dates,
         fields: "campaign_id,campaign_name,impressions,reach,clicks,ctr,cpc,spend,actions,action_values,frequency",
         limit: 250
       }, token),
       metaGet(base + "/insights", {
         level: "account",
-        date_preset: datePreset,
+        ...dates,
         time_increment: 1,
         fields: "date_start,date_stop,impressions,clicks,ctr,spend,actions,action_values",
         limit: 100
