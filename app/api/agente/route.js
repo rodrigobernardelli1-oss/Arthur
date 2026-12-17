@@ -590,7 +590,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
     for (const attachment of attachments) googleUserParts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
     googleContents.push({ role: "user", parts: googleUserParts });
 
-    async function saveTurn(answer) {
+    async function saveTurn(answer, options = {}) {
       if (!conversationId) return false;
       const conversationTitle = String(body.conversationTitle || "").trim();
       const title = !conversationTitle || conversationTitle === "Nova conversa" ? message.slice(0, 72) : conversationTitle.slice(0, 100);
@@ -606,7 +606,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
       if (error) console.error("Histórico Arthur não salvo:", error.code, error.message);
 
       let artError = null;
-      if (folder === "🎨 Conferência de Artes" && attachments.length > 0) {
+      if (!options.skipArt && folder === "🎨 Conferência de Artes" && attachments.length > 0) {
         onProgress("Salvando o parecer no histórico compartilhado de artes…");
         const combined = message + "\n" + answer + "\n" + attachments.map((item) => item.filename).join("\n");
         const osMatch = combined.match(/\b(?:OS\s*[:#-]?\s*)?(\d{5,6})\b/i);
@@ -766,7 +766,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
           try { result = raw ? JSON.parse(raw) : {}; }
           catch { errors.push("A OpenAI respondeu com um formato inválido."); break; }
           if (response.ok) {
-            if (result.error || result.status === "failed" || (!result.output?.length && !result.output_text)) {
+            if (result.error || ["failed", "incomplete", "cancelled"].includes(result.status) || (!result.output?.length && !result.output_text)) {
               errors.push("Resposta vazia ou incompleta da OpenAI."); break;
             }
             return result;
@@ -925,6 +925,11 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
 
     const consultedResults = [];
     async function answerFromAvailableSources() {
+      if (attachments.length) {
+        const answer = "Não foi possível concluir a análise dos anexos porque os serviços de IA estão indisponíveis. Os arquivos continuam na conversa quando o armazenamento foi confirmado. Tente novamente mais tarde. Nenhum parecer foi liberado.";
+        const historySaved = await saveTurn(answer, { skipArt: true });
+        return json(200, { answer, historySaved, partial: true });
+      }
       onProgress("Consultando os dados salvos diretamente…");
       const normalized = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
       const rules = [
