@@ -23,15 +23,14 @@ const money = (v,currency) => v==null ? "—" : Number(v).toLocaleString("pt-BR"
 const divide = (a,b) => a==null || b==null || b===0 ? null : a/b;
 const parseCost = v => { if(v.trim()==="") return null; const n=Number(v.replace(",",".")); return Number.isFinite(n)&&n>=0?n:null; };
 
-export default function MetaFunnel({ campaigns, account, currency }) {
+export default function MetaFunnel({ campaigns, account, currency, range }) {
   const [campaign,setCampaign]=useState("all");
   const [costs,setCosts]=useState({product:"",fees:"",refunds:"",other:""});
   const [showCosts,setShowCosts]=useState(false);
-  const key="arthur-meta-costs:"+String(account?.id || "default");
+  const key="arthur-meta-costs:"+String(account?.id || "default")+":"+range+":"+campaign;
   useEffect(()=>{
     try { const saved=localStorage.getItem(key); setCosts(saved ? {...{product:"",fees:"",refunds:"",other:""},...JSON.parse(saved)} : {product:"",fees:"",refunds:"",other:""}); }
     catch { setCosts({product:"",fees:"",refunds:"",other:""}); }
-    setCampaign("all");
   },[key]);
   function changeCost(field,value) {
     const next={...costs,[field]:value}; setCosts(next);
@@ -85,7 +84,7 @@ export default function MetaFunnel({ campaigns, account, currency }) {
     <div className={s.cards}>{cards.map(([label,value])=><article key={label} className={s.card}><span>{label}</span><strong>{value}</strong></article>)}</div>
     <div className={s.costBox}>
       <button type="button" onClick={()=>setShowCosts(!showCosts)} aria-expanded={showCosts}>{showCosts?"▾":"▸"} Custos para estimar lucro e margem</button>
-      {showCosts && <><p className={s.note}>Informe os totais do período e da campanha selecionados. Os valores são guardados neste navegador. Revise ao mudar o filtro. Use zero quando não houver custo.</p>
+      {showCosts && <><p className={s.note}>Informe os totais do período e da campanha selecionados. Os valores são guardados neste navegador para este filtro. Use zero quando não houver custo.</p>
         <div className={s.costs}>{[["product","Custos de produto"],["fees","Taxas"],["refunds","Reembolsos"],["other","Outras despesas"]].map(([field,label])=><label key={field}>{label}<input inputMode="decimal" value={costs[field]} placeholder="0,00" onChange={e=>changeCost(field,e.target.value)}/></label>)}</div>
       </>}
       <p className={s.note}>Receita e compras são atribuídas pela Meta. Lucro, ROI e margem exigem custos informados. ROI = lucro ÷ investimento e custos. Vendas aprovadas e estornos reais exigem integração com a plataforma de vendas.</p>
