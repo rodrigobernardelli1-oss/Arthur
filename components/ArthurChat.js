@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Shell from "./Shell";
+import { useChatOrganization, ChatActions, ChatOrganizationStyles } from "./ChatOrganization";
+import { forgetLocalConversation } from "../lib/chat-organization";
 import AttachmentPreviews from "./AttachmentPreviews";
 import ResponseControls, { ResponseThinking } from "./ResponseControls";
 import { loadResponseMeta, saveResponseMeta } from "../lib/response-interface";
@@ -203,6 +205,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     return () => { active = false; };
   }, [savedOpen, responseMeta]);
   const [conversations, setConversations] = useState([]);
+  const [orgReady,setOrgReady]=useState(false);
+  const [showArchived,setShowArchived]=useState(false);
   const [customFolders, setCustomFolders] = useState([]);
   const [text, setText] = useState("");
   const [files, setFiles] = useState([]);
@@ -339,18 +343,32 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }, []);
 
   const refreshConversations = useCallback(async (preferredId) => {
-    const { data, error: listError } = await supabase.from("arthur_conversas")
-      .select("id,titulo,pasta,criado_em,atualizado_em").order("atualizado_em", { ascending: false }).limit(1000);
-    if (listError) throw listError;
-    const list = data || [];
+    let list = [], offset = 0, organized = true;
+    for (;;) {
+      const columns=organized ? "id,titulo,pasta,criado_em,atualizado_em,fixado_em,arquivado_em,excluir_apos" : "id,titulo,pasta,criado_em,atualizado_em";
+      let result = await supabase.from("arthur_conversas").select(columns)
+        .order("atualizado_em",{ascending:false}).order("id").range(offset,offset+499);
+      if (result.error && offset===0 && ["42703","PGRST204"].includes(result.error.code)) {
+        organized=false;
+        result=await supabase.from("arthur_conversas").select("id,titulo,pasta,criado_em,atualizado_em")
+          .order("atualizado_em",{ascending:false}).order("id").range(0,499);
+      }
+      if(result.error) throw result.error;
+      list.push(...(result.data||[]));
+      if(!result.data || result.data.length<500) break;
+      offset+=500;
+    }
+    setOrgReady(organized);
+    if(!organized) setHistoryWarning("Para fixar, arquivar e excluir, aplique a migração de organização de chats no Supabase.");
+    const activeList=list.filter(c=>!c.arquivado_em && !c.excluir_apos);
     const { data: moduleRows, error: modulesError } = await supabase.from("arthur_modulos").select("nome,icone").order("nome").limit(100);
     const extraFolders = modulesError ? [] : (moduleRows || []).map((item) => `${item.icone || "📁"} ${item.nome}`);
     setCustomFolders(extraFolders);
     setConversations(list);
     const requested = new URLSearchParams(window.location.search).get("conversa");
-    let selectedId = preferredId || (list.some((item) => item.id === requested) ? requested : "") || window.localStorage.getItem(storageKey);
-    if (lockFolder && !list.some((item) => item.id === selectedId && (item.pasta || FOLDERS[0]) === initialFolder)) selectedId = "";
-    if (!list.some((item) => item.id === selectedId)) selectedId = lockFolder ? (list.find((item) => (item.pasta || FOLDERS[0]) === initialFolder)?.id || "") : (list[0]?.id || "");
+    let selectedId = preferredId || (activeList.some((item) => item.id === requested) ? requested : "") || window.localStorage.getItem(storageKey);
+    if (lockFolder && !activeList.some((item) => item.id === selectedId && (item.pasta || FOLDERS[0]) === initialFolder)) selectedId = "";
+    if (!activeList.some((item) => item.id === selectedId)) selectedId = lockFolder ? (activeList.find((item) => (item.pasta || FOLDERS[0]) === initialFolder)?.id || "") : (activeList[0]?.id || "");
     if (!selectedId) {
       selectedId = newId();
       const newFolder = lockFolder ? initialFolder : FOLDERS[0];
@@ -391,7 +409,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       return;
     }
     setConversations((old) => [{ id, titulo: "Nova conversa", pasta: folderName, criado_em: createdAt, atualizado_em: createdAt }, ...old]);
-    setSelectedFolder(folderName);
+    setSelectedFolder(folderName); setShowArchived(false);
     setConversationId(id); window.localStorage.setItem(storageKey, id);
     setMobileSidebarOpen(false); setMobileModulePickerOpen(false);
     releasePreviews(); setMessages([]); setText(""); setFiles([]);    if (fileRef.current) fileRef.current.value = "";
@@ -412,8 +430,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
 
   async function chooseFolder(folderName) {
     if (lockFolder) return;
-    setSelectedFolder(folderName); setMobileModulePickerOpen(false);
-    if (folderName === ALL_FOLDERS) { setMobileSidebarOpen(false); return; }    const latest = conversations.find((item) => (item.pasta || FOLDERS[0]) === folderName);
+    setSelectedFolder(folderName); setMobileModulePickerOpen(false); setShowArchived(false);
+    if (folderName === ALL_FOLDERS) { setMobileSidebarOpen(false); return; }    const latest = conversations.find((item) => !item.arquivado_em && !item.excluir_apos && (item.pasta || FOLDERS[0]) === folderName);
     if (latest) await openConversation(latest.id);
     else await createConversation(folderName);
   }
@@ -588,12 +606,44 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const pinnedResponses = Object.entries(responseMeta).filter(([, value]) => value.pinned && value.conversationId === conversationId);
   const savedResponses = Object.entries(responseMeta).filter(([, value]) => value.saved).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
 
-  const visibleConversations = lockFolder
-    ? conversations.filter((item) => (item.pasta || FOLDERS[0]) === initialFolder)
-    : selectedFolder === ALL_FOLDERS ? conversations : conversations.filter((item) => (item.pasta || FOLDERS[0]) === selectedFolder);
+  async function hideCurrentChat(id) {
+    if(id!==conversationId) return;
+    const available=conversations.filter(c=>c.id!==id && !c.arquivado_em && !c.excluir_apos && (!lockFolder || (c.pasta||FOLDERS[0])===initialFolder));
+    const next=available.find(c=>(c.pasta||FOLDERS[0])===selectedFolder) || available[0];
+    if(next) await openConversation(next.id);
+    else await createConversation(lockFolder ? initialFolder : (selectedFolder===ALL_FOLDERS ? FOLDERS[0] : selectedFolder));
+  }
+  function forgetChat(id) {
+    forgetLocalConversation(responseUserId,id);
+    setResponseMeta(old=>Object.fromEntries(Object.entries(old).filter(([,v])=>v.conversationId!==id)));
+  }
+  const org=useChatOrganization({conversations,setConversations,onHide:hideCurrentChat,onDeleted:forgetChat,warn:setHistoryWarning,ready:orgReady});
+  const scopedConversations=conversations.filter(item=>!item.excluir_apos && (lockFolder
+    ? (item.pasta||FOLDERS[0])===initialFolder
+    : selectedFolder===ALL_FOLDERS || (item.pasta||FOLDERS[0])===selectedFolder));
+  const visibleConversations=scopedConversations.filter(c=>!c.arquivado_em).sort((a,b)=>Number(!!b.fixado_em)-Number(!!a.fixado_em));
+  const archivedConversations=scopedConversations.filter(c=>c.arquivado_em).sort((a,b)=>Number(!!b.fixado_em)-Number(!!a.fixado_em));
+  function renderChatRow(item) {
+    return <div key={item.id} className={`chat-row ${item.id===conversationId?"active":""}`}>
+      {editingId===item.id ? <div className="rename-row">
+        <input aria-label="Nome do chat" autoFocus value={editingTitle} maxLength={100} onChange={event=>setEditingTitle(event.target.value)}
+          onKeyDown={event=>{if(event.key==="Enter") saveConversationTitle(item.id); if(event.key==="Escape") setEditingId("");}} />
+        <button type="button" title="Salvar nome" onClick={()=>saveConversationTitle(item.id)}>✓</button>
+      </div> : <>
+        <button type="button" title={item.titulo} onClick={()=>openConversation(item.id)} className="chat-item" disabled={busy||switching}>
+          {item.fixado_em?"★ ":""}{item.titulo||"Nova conversa"}
+        </button>
+        <button type="button" className="edit-chat" title="Editar nome do chat" aria-label={`Editar nome: ${item.titulo||"Nova conversa"}`}
+          onClick={()=>{setEditingId(item.id);setEditingTitle(item.titulo||"");}} disabled={busy||switching}>✏️</button>
+        <ChatActions chat={item} org={org} disabled={busy||switching||!orgReady} />
+      </>}
+    </div>;
+  }
 
   return (
     <Shell titulo={titulo} sub={subtitulo} mobileCompact>
+      <ChatOrganizationStyles />
+      {org.dialog}{org.notices}
       <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
         {mobileSidebarOpen ? <button type="button" className="mobile-sidebar-overlay" aria-label="Fechar histórico" onClick={() => setMobileSidebarOpen(false)} /> : null}
         <aside className={"chat-sidebar " + (mobileSidebarOpen ? "mobile-visible" : "")}>
@@ -611,16 +661,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           </div></> : <div className="chat-list-label">Histórico de conferências</div>}
           {!lockFolder && <div className="chat-list-label">Seus chats</div>}
           <div className="chat-list">
-            {visibleConversations.map((item) => <div key={item.id} className={`chat-row ${item.id === conversationId ? "active" : ""}`}>
-              {editingId === item.id ? <div className="rename-row">
-                <input aria-label="Nome do chat" autoFocus value={editingTitle} maxLength={100} onChange={(event) => setEditingTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveConversationTitle(item.id); if (event.key === "Escape") setEditingId(""); }} />
-                <button type="button" title="Salvar nome" onClick={() => saveConversationTitle(item.id)}>✓</button>
-              </div> : <>
-                <button type="button" title={item.titulo} onClick={() => openConversation(item.id)} className="chat-item" disabled={busy || switching}>{item.titulo || "Nova conversa"}</button>
-                <button type="button" className="edit-chat" title="Editar nome do chat" aria-label={`Editar nome: ${item.titulo || "Nova conversa"}`} onClick={() => { setEditingId(item.id); setEditingTitle(item.titulo || ""); }} disabled={busy || switching}>✏️</button>
-              </>}
-            </div>)}
-            {!visibleConversations.length && <div className="empty-chats">Nenhum chat nesta pasta. Crie uma conversa para começar.</div>}
+            {visibleConversations.map(renderChatRow)}
+            {!visibleConversations.length && <div className="empty-chats">Nenhum chat ativo nesta pasta.</div>}
+            <button type="button" className="org-section-toggle" onClick={()=>setShowArchived(v=>!v)} aria-expanded={showArchived}>
+              {showArchived?"▴":"▾"} Arquivados ({archivedConversations.length})
+            </button>
+            {showArchived && (archivedConversations.length ? archivedConversations.map(renderChatRow) : <div className="empty-chats">Nenhum chat arquivado nesta pasta.</div>)}
           </div>
         </aside>
         <section className={"chat-panel " + (artMode ? "art-panel" : "")}>
@@ -948,3 +994,4 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     </Shell>
   );
 }
+
