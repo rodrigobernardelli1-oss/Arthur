@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Shell from "./Shell";
-import { useChatOrganization, ChatActions, ChatOrganizationStyles } from "./ChatOrganization";
+import { useChatOrganization, ChatActions, ChatPinMark, ChatOrganizationStyles } from "./ChatOrganization";
 import { forgetLocalConversation } from "../lib/chat-organization";
 import { PropostasArthur, RegistrosSetor } from "./AcoesArthur";
 import AttachmentPreviews from "./AttachmentPreviews";
@@ -673,11 +673,10 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         <button type="button" title="Salvar nome" onClick={()=>saveConversationTitle(item.id)}>✓</button>
       </div> : <>
         <button type="button" title={item.titulo} onClick={()=>openConversation(item.id)} className="chat-item" disabled={busy||switching}>
-          {item.fixado_em?"★ ":""}{item.titulo||"Nova conversa"}
+          {item.fixado_em && <ChatPinMark />}{item.titulo||"Nova conversa"}
         </button>
-        <button type="button" className="edit-chat" title="Editar nome do chat" aria-label={`Editar nome: ${item.titulo||"Nova conversa"}`}
-          onClick={()=>{setEditingId(item.id);setEditingTitle(item.titulo||"");}} disabled={busy||switching}>✏️</button>
-        <ChatActions chat={item} org={org} disabled={busy||switching||!orgReady} />
+        <ChatActions chat={item} org={org} disabled={busy||switching||!orgReady}
+          onRename={chat=>{setEditingId(chat.id);setEditingTitle(chat.titulo||"");}} />
       </>}
     </div>;
   }
@@ -1040,6 +1039,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     </Shell>
   );
 }
+
 
 
 
