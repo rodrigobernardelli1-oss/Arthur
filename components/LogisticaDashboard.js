@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import Shell from "./Shell";
+import { RegistrosSetor } from "./AcoesArthur";
 import { supabase } from "../lib/supabase";
 import { importLogistics, loadLogistics, readLogisticsFile } from "../lib/logistica-historico";
 
@@ -59,6 +60,7 @@ export default function LogisticaDashboard() {
   })).reverse();
   const filtered = cards.filter(c => matches(c.text));
   return <Shell titulo="🚚 Logística e Veículos" sub="Histórico de fretes, veículos e expedições da Mega Sul.">
+    <RegistrosSetor setor="logistica" />
     <div className="log-dashboard">
       <div className="log-head"><div><strong>Base de Logística</strong><p>{data.messages.length} mensagens no chat · {knowledge.length} partes na base de conhecimento</p></div>
         <a href="/agente">Abrir Agente Arthur ↗</a></div>
@@ -92,3 +94,4 @@ export default function LogisticaDashboard() {
     `}</style>
   </Shell>;
 }
+

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Shell from "./Shell";
+import { PropostasArthur, RegistrosSetor } from "./AcoesArthur";
 import AttachmentPreviews from "./AttachmentPreviews";
 import ResponseControls, { ResponseThinking } from "./ResponseControls";
 import { loadResponseMeta, saveResponseMeta } from "../lib/response-interface";
@@ -640,6 +641,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
             <div className="art-steps"><span><b>1</b> Arquivos e REF</span><i></i><span><b>2</b> Faca, medidas e impressão</span><i></i><span><b>3</b> Parecer final</span></div>
             <div className="art-legend"><span className="legend-title">Legenda do parecer</span><span><b className="dot red"></b> Erro crítico · não liberar</span><span><b className="dot yellow"></b> Atenção · confirmar</span><span><b className="dot green"></b> Conferido · corresponde</span></div>
           </div>}
+          {artMode && <RegistrosSetor setor="arte" />}
           {historyWarning && <div className="history-warning">{historyWarning}</div>}
           {pendingSyncCount > 0 && <div className="history-warning"><a href={"/configuracoes/importar-historico?pendente=" + encodeURIComponent(conversationId)}>Sincronizar {pendingSyncCount} mensagens novas</a></div>}
           {pinnedResponses.length > 0 && <div className="pinned-responses">
@@ -657,6 +659,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
                 <div>{message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
+                {message.role === "assistant" && message.requestId && <PropostasArthur requestId={message.requestId} />}
                 {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
               </div>;
             })}
@@ -948,3 +951,4 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     </Shell>
   );
 }
+
