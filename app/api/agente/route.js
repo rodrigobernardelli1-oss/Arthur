@@ -641,7 +641,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
     }
 
     // Perguntas diretas de vencimento não precisam aguardar um modelo.
-    const normalizedQuestion = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/[?!.,]/g, "").replace(/\s+/g, " ");
+    const normalizedQuestion = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[?!.,]/g, "").replace(/\s+/g, " ").trim();
     if (!attachments.length && /^(?:(?:quais (?:as |sao as )?contas (?:que (?:tem|temos|ha) )?para pagar)|(?:o que (?:temos|tenho|tem) (?:para|pra) pagar)|(?:contas (?:a|para) pagar)) (?:hoje|no dia de hoje)$/.test(normalizedQuestion)) {
       onProgress("Consultando os vencimentos de hoje no financeiro…");
       const today = todaySaoPaulo();
