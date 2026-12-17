@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 
 export function useChatOrganization({ conversations, setConversations, onHide, onDeleted, warn, ready }) {
-  const [target,setTarget]=useState(null), [now,setNow]=useState(Date.now());
+  const [target,setTarget]=useState(null), [now,setNow]=useState(0);
   const [working,setWorking]=useState(false);
-  const inFlight=useRef(new Set()), retry=useRef({}), callbacks=useRef({onDeleted,warn});
+  const inFlight=useRef(new Set()), retry=useRef({}), deadlines=useRef({}), loadingTimes=useRef(new Set()), callbacks=useRef({onDeleted,warn});
+  const keyFor=c=>c.id+"|"+c.excluir_apos;
   callbacks.current={onDeleted,warn};
   const pending=conversations.filter(c=>c.excluir_apos);
   function change(id,patch) {
@@ -28,8 +29,10 @@ export function useChatOrganization({ conversations, setConversations, onHide, o
     const {data,error}=await supabase.rpc("arthur_agendar_exclusao",{p_id:target.id});
     if(error || !data) warn("Não consegui agendar a exclusão. Confira a migração do Supabase.");
     else {
+      const start=performance.now();
+      deadlines.current[target.id+"|"+data]=start+10000;
       change(target.id,{excluir_apos:data});
-      setNow(Date.now()); setTarget(null);
+      setNow(start); setTarget(null);
       await onHide(target.id);
     }
     setWorking(false);
@@ -41,13 +44,29 @@ export function useChatOrganization({ conversations, setConversations, onHide, o
   }
   useEffect(()=>{
     if(!ready || !pending.length) return;
+    let active=true;
     const tick=()=>{
-      const time=Date.now(); setNow(time);
+      const time=performance.now(); setNow(time);
       for(const c of pending) {
-        if(time < Date.parse(c.excluir_apos) || inFlight.current.has(c.id) || time < (retry.current[c.id]||0)) continue;
+        const key=keyFor(c);
+        if(deadlines.current[key]===undefined) {
+          if(!loadingTimes.current.has(key)) {
+            loadingTimes.current.add(key);
+            supabase.rpc("arthur_tempo_exclusao",{p_id:c.id}).then(({data,error})=>{
+              if(active) {
+                const remaining=error || data==null ? 10000 : Math.max(0,Math.min(10000,Number(data)));
+                deadlines.current[key]=performance.now()+remaining;
+                setNow(performance.now());
+              }
+            }).finally(()=>loadingTimes.current.delete(key));
+          }
+          continue;
+        }
+        if(time < deadlines.current[key] || inFlight.current.has(c.id) || time < (retry.current[c.id]||0)) continue;
         inFlight.current.add(c.id);
         supabase.rpc("arthur_finalizar_exclusao",{p_id:c.id}).then(({data,error})=>{
           if(!error && data) {
+            delete deadlines.current[key];
             setConversations(old=>old.filter(x=>x.id!==c.id));
             callbacks.current.onDeleted(c.id);
           } else {
@@ -57,13 +76,13 @@ export function useChatOrganization({ conversations, setConversations, onHide, o
                   setConversations(old=>old.map(x=>x.id===c.id?{...x,excluir_apos:null}:x));
               });
             }
-            retry.current[c.id]=Date.now()+3000;
+            retry.current[c.id]=performance.now()+1000;
             if(error) callbacks.current.warn("Não consegui confirmar a exclusão agora. A limpeza no servidor tentará novamente.");
           }
         }).finally(()=>inFlight.current.delete(c.id));
       }
     };
-    tick(); const timer=setInterval(tick,250); return ()=>clearInterval(timer);
+    tick(); const timer=setInterval(tick,100); return ()=>{active=false;clearInterval(timer);};
   },[ready,conversations,setConversations]);
   useEffect(()=>{
     if(!target) return;
@@ -74,7 +93,7 @@ export function useChatOrganization({ conversations, setConversations, onHide, o
     dialog:target && <div className="org-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!working)setTarget(null);}}>
       <section className="org-dialog" role="alertdialog" aria-modal="true" aria-labelledby="org-title" aria-describedby="org-description">
         <strong id="org-title">Excluir este chat?</strong>
-        <p id="org-description">“{target.titulo || "Nova conversa"}” e suas mensagens serão excluídos do banco. Você terá 5 segundos para desfazer.</p>
+        <p id="org-description">“{target.titulo || "Nova conversa"}” e suas mensagens serão excluídos do banco. Você terá 10 segundos para desfazer.</p>
         <div className="org-dialog-actions">
           <button type="button" autoFocus onClick={()=>setTarget(null)} disabled={working}>Cancelar</button>
           <button type="button" className="org-danger" onClick={schedule} disabled={working}>{working?"Aguarde…":"Sim, quero excluir"}</button>
@@ -83,9 +102,10 @@ export function useChatOrganization({ conversations, setConversations, onHide, o
     </div>,
     notices:pending.length>0 && <div className="org-notices" role="status">
       {pending.map(c=>{
-        const seconds=Math.max(0,Math.ceil((Date.parse(c.excluir_apos)-now)/1000));
-        return <div key={c.id}><span>{seconds>0 ? `Chat será excluído em ${seconds}s` : "Excluindo chat…"}</span>
-          {seconds>0 && <button type="button" onClick={()=>undo(c.id)}>Desfazer</button>}</div>;
+        const deadline=deadlines.current[keyFor(c)];
+        const seconds=deadline===undefined ? null : Math.min(10,Math.max(0,Math.ceil((deadline-now)/1000)));
+        return <div key={c.id}><span>{seconds===null ? "Preparando contagem…" : seconds>0 ? `Chat será excluído em ${seconds}s` : "Excluindo chat…"}</span>
+          {(seconds===null || seconds>0) && <button type="button" onClick={()=>undo(c.id)}>Desfazer</button>}</div>;
       })}
     </div>
   };
@@ -123,3 +143,4 @@ export function ChatOrganizationStyles() {
     .org-section-toggle{background:transparent;color:inherit;text-align:left;border:0;padding:10px 9px;font:inherit;font-size:13px;cursor:pointer}
   `}</style>;
 }
+
