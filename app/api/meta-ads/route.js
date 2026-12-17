@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,27 @@ async function metaGet(path, params, token) {
   return payload;
 }
 
+// A Meta pagina campanhas e insights. Nunca devolvemos a URL de paginação ao cliente.
+async function metaAll(path, params, token) {
+  const first = await metaGet(path, params, token);
+  const data = [...(first.data || [])];
+  let next = first.paging?.next;
+  const seen = new Set();
+  while (next) {
+    const url = new URL(next);
+    if (url.origin !== "https://graph.facebook.com" || seen.has(url.pathname + "?" + (url.searchParams.get("after") || "")) || seen.size >= 100)
+      throw new Error("A paginação da Meta excedeu o limite ou retornou uma página inválida. Reduza o período.");
+    seen.add(url.pathname + "?" + (url.searchParams.get("after") || ""));
+    url.searchParams.set("access_token", token);
+    const response = await fetch(url.toString(), { cache: "no-store", headers: { Accept: "application/json" } });
+    const page = await response.json().catch(() => ({}));
+    if (!response.ok || page.error) throw parseMetaError(page, response.status);
+    data.push(...(page.data || []));
+    next = page.paging?.next;
+  }
+  return { data };
+}
+
 function parseMoney(value) {
   if (value === undefined || value === null || value === "") return null;
   const parsed = Number(value);
@@ -33,6 +55,17 @@ function cleanAccountId(value) {
 }
 
 export async function GET(request) {
+  const bearer = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const reply = (error, status) => NextResponse.json({ connected: false, error }, { status, headers: { "Cache-Control": "no-store" } });
+  if (!url || !anon) return reply("Supabase não configurado.", 503);
+  if (!bearer) return reply("Entre novamente no Arthur.", 401);
+  try {
+    const db = createClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data, error } = await db.auth.getUser(bearer);
+    if (error || !data?.user) return reply("Sessão expirada. Entre novamente.", 401);
+  } catch { return reply("Não foi possível validar a sessão.", 503); }
   const token = String(process.env.META_ACCESS_TOKEN || "").trim();
   const accountId = cleanAccountId(process.env.META_AD_ACCOUNT_ID);
   if (!token || !accountId) {
@@ -50,7 +83,7 @@ export async function GET(request) {
   try {
     const [accountResult, insightsResult, dailyResult, campaignResult] = await Promise.all([
       metaGet(base, { fields: "id,name,currency,account_status", limit: 1 }, token),
-      metaGet(base + "/insights", {
+      metaAll(base + "/insights", {
         level: "campaign",
         date_preset: datePreset,
         fields: "campaign_id,campaign_name,impressions,reach,clicks,ctr,cpc,spend,actions,action_values,frequency",
@@ -63,7 +96,7 @@ export async function GET(request) {
         fields: "date_start,date_stop,impressions,clicks,ctr,spend,actions,action_values",
         limit: 100
       }, token),
-      metaGet(base + "/campaigns", {
+      metaAll(base + "/campaigns", {
         fields: "id,name,status,effective_status,daily_budget,lifetime_budget",
         limit: 250
       }, token)

@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Shell from "./Shell";
+import MetaFunnel from "./MetaFunnel";
+import { supabase } from "../lib/supabase";
 
 const RANGES = [
   ["today", "Hoje"],
@@ -54,7 +56,10 @@ export default function MetaAdsDashboard() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/meta-ads?range=" + encodeURIComponent(range), { cache: "no-store" });
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      if (!token) throw new Error("Entre novamente no Arthur.");
+      const response = await fetch("/api/meta-ads?range=" + encodeURIComponent(range), { cache: "no-store", headers: { Authorization: "Bearer " + token } });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Não consegui consultar a Meta.");
       setData(result);
@@ -98,7 +103,7 @@ export default function MetaAdsDashboard() {
   const rangeDays = range === "today" || range === "yesterday" ? 1 : range === "last_30d" ? 30 : range === "this_month" ? new Date().getDate() : 7;
   const dailyBudget = campaigns.reduce((sum, row) => {
     const status = String(row.effective_status || row.status || "").toLowerCase();
-    return sum + (status === "active" ? Number(row.daily_budget || 0) / 100 : 0);
+    return sum + (status === "active" ? Number(row.daily_budget || 0) : 0);
   }, 0);
   const avgSpendDaily = daily.reduce((sum, row) => sum + Number(row.spend || 0), 0) / Math.max(1, rangeDays);
   const projectionDaily = dailyBudget || avgSpendDaily;
@@ -136,12 +141,7 @@ export default function MetaAdsDashboard() {
           {updatedAt && <small>Atualizado {updatedAt}</small>}
         </section>
 
-        <section className="meta-kpis">
-          <article className="meta-kpi"><span>Investimento</span><strong>{brl(totals.spend, currency)}</strong><small>no período selecionado</small></article>
-          <article className="meta-kpi"><span>CTR geral</span><strong>{percent(ctr)}</strong><small>{number(totals.clicks)} cliques · {number(totals.impressions)} impressões</small></article>
-          <article className="meta-kpi"><span>Compras atribuídas</span><strong>{number(totals.purchases)}</strong><small>{brl(totals.revenue, currency)} em valor de compra registrado</small></article>
-          <article className="meta-kpi"><span>ROAS de compra</span><strong>{roas ? roas.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + "×" : "—"}</strong><small>receita de compra ÷ investimento</small></article>
-        </section>
+        <MetaFunnel campaigns={campaigns} account={account} currency={currency} range={range} />
 
         <section className="meta-grid">
           <article className="meta-card meta-chart-card">
