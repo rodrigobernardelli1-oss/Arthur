@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Shell from "./Shell";
 import MetaFunnel from "./MetaFunnel";
 import MetaManager from "./MetaManager";
+import MetaBilling from "./MetaBilling";
 import { supabase } from "../lib/supabase";
 
 const RANGES = [
@@ -47,13 +48,7 @@ export default function MetaAdsDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [daysAhead, setDaysAhead] = useState(7);
-  const [availableFunds, setAvailableFunds] = useState("");
   const [updatedAt, setUpdatedAt] = useState("");
-
-  useEffect(() => {
-    try { setAvailableFunds(window.localStorage.getItem("arthur-meta-available-funds") || ""); } catch {}
-  }, []);
 
   const load=useCallback(async (silent=false) => {
     if(range==="custom" && (!since || !until || since>until)) return;
@@ -88,11 +83,6 @@ export default function MetaAdsDashboard() {
     return ()=>clearInterval(timer);
   },[range,load]);
 
-  function changeAvailableFunds(value) {
-    setAvailableFunds(value);
-    try { window.localStorage.setItem("arthur-meta-available-funds", value); } catch {}
-  }
-
   const campaigns = data?.campaigns || [];
   const daily = data?.daily || [];
   const account = data?.account || {};
@@ -116,8 +106,6 @@ export default function MetaAdsDashboard() {
   }, 0);
   const avgSpendDaily = daily.reduce((sum, row) => sum + Number(row.spend || 0), 0) / Math.max(1, rangeDays);
   const projectionDaily = dailyBudget || avgSpendDaily;
-  const funds = Number(String(availableFunds).replace(",", ".")) || 0;
-  const estimatedNeed = Math.max(0, projectionDaily * Number(daysAhead) - funds);
   const maxDailySpend = Math.max(1, ...daily.map((row) => Number(row.spend || 0)));
 
   return <Shell titulo="📣 Tráfego Pago" sub="Campanhas Meta, investimento, CTR e conversões em um só painel.">
@@ -164,21 +152,7 @@ export default function MetaAdsDashboard() {
             })}</div> : <div className="meta-empty-chart">Sem dados de gasto neste período.</div>}
           </article>
 
-          <article className="meta-card meta-funds-card">
-            <div className="meta-section-heading"><div><h3>Previsão de saldo para anúncios</h3><p>Estimativa baseada no ritmo de investimento</p></div><span className="meta-funds-mark">R$</span></div>
-            {account.is_prepay_account ? <>
-              <label className="meta-balance-label">Saldo pré-pago disponível conforme o Meta</label>
-              <div className="meta-balance-input"><span>{currency}</span><input inputMode="decimal" type="number" min="0" step="0.01" value={availableFunds} onChange={(event) => changeAvailableFunds(event.target.value)} placeholder="Informe o saldo disponível" /></div>
-              <div className="meta-estimate"><span>Estimativa de aporte para {daysAhead} dias</span><strong>{brl(estimatedNeed, currency)}</strong></div>
-              <label className="meta-days-label">Planejar para <select value={daysAhead} onChange={(event) => setDaysAhead(Number(event.target.value))}><option value={3}>3 dias</option><option value={7}>7 dias</option><option value={15}>15 dias</option><option value={30}>30 dias</option></select></label>
-              <small className="meta-footnote">Projeção com base nos orçamentos diários ativos ou, se ausentes, na média do período. Confirme o saldo no Gerenciador de Anúncios antes de adicionar crédito.</small>
-            </> : <>
-              <div className="meta-postpay"><strong>Conta pós-paga</strong><span>Acompanhe cobrança e forma de pagamento. Não é necessário calcular aporte de saldo pré-pago.</span></div>
-              <div className="meta-estimate"><span>Saldo/fatura informado pela Meta</span><strong>{account.balance === null || account.balance === undefined ? "Indisponível" : brl(account.balance, currency)}</strong></div>
-              {Number(account.spend_cap || 0) > 0 && <div className="meta-estimate"><span>Limite de gasto restante</span><strong>{brl(Math.max(0, Number(account.spend_cap) - Number(account.amount_spent || 0)), currency)}</strong></div>}
-              <small className="meta-footnote">O campo de saldo da API da Meta pode representar valor devido. Ele não é tratado como crédito disponível para anúncios.</small>
-            </>}
-          </article>
+          <MetaBilling account={account} currency={currency} dailyEstimate={projectionDaily} onRefresh={()=>load(true)} />
         </section>
 
         <MetaManager range={range} since={since} until={until} refreshKey={updatedAt} onChanged={()=>load(true)} />

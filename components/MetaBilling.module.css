@@ -1,0 +1,8 @@
+.card{background:#111a27;border:1px solid #253448;border-radius:15px;padding:16px;color:#e5edf6;min-width:0}
+.heading,.line,.buttons{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.heading h3{font-size:15px;margin:0}.card p,.heading p{color:#9bacc0;font-size:11px;line-height:1.5}
+.heading p{margin:4px 0 0}.line{padding:10px 0;border-bottom:1px solid #26364a;font-size:12px}.line span,.card label{color:#a9b9cc}
+.card label{display:flex;flex-direction:column;gap:5px;font-size:11px;margin-top:10px}
+.card input,.card select,.card button,.buttons a{background:#182538;border:1px solid #344760;color:#e5edf6;border-radius:8px;padding:8px 10px;font-size:12px}
+.card button,.buttons a{cursor:pointer}.buttons a{text-decoration:none;color:#a9d0ff}
+.recarga{margin-top:13px;padding:12px;background:#192638;border-radius:10px}.buttons{justify-content:flex-start;margin-top:10px}

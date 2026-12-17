@@ -109,7 +109,7 @@ export async function GET(request) {
     await Promise.all(optionalFields.map(async (field) => {
       try {
         const result = await metaGet(base, { fields: field }, token);
-        optionalAccount[field] = field === "is_prepay_account" ? Boolean(result[field]) : parseMoney(result[field]);
+        optionalAccount[field] = field === "is_prepay_account" ? (typeof result[field] === "boolean" ? result[field] : null) : parseMoney(result[field]);
       } catch {
         optionalAccount[field] = null;
       }
