@@ -4,12 +4,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Shell from "./Shell";
 import AttachmentPreviews from "./AttachmentPreviews";
 import ResponseControls, { ResponseThinking } from "./ResponseControls";
-import { loadResponseMeta, saveResponseMeta } from "../lib/response-interface";
+import { loadResponseMeta, removeConversationResponseMeta, saveResponseMeta } from "../lib/response-interface";
 import { supabase } from "../lib/supabase";
 
 const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes"];
 const ALL_FOLDERS = "Todas as pastas";
 const newId = () => window.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
+
+function compareChats(a, b) {
+  return Number(Boolean(b.fixado_em)) - Number(Boolean(a.fixado_em)) ||
+    (b.fixado_em || "").localeCompare(a.fixado_em || "") ||
+    b.atualizado_em.localeCompare(a.atualizado_em);
+}
 
 function streamMessage(value) {
   if (!value) return null;
@@ -203,6 +209,22 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     return () => { active = false; };
   }, [savedOpen, responseMeta]);
   const [conversations, setConversations] = useState([]);
+  const [chatActionsAvailable, setChatActionsAvailable] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [chatActionBusy, setChatActionBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [secondsLeft, setSecondsLeft] = useState(5);
+  const [chatNotice, setChatNotice] = useState("");
+  const deleteDialog = useRef(null);
+  const deleteRequest = useRef(null);
+  useEffect(() => {
+    const dialog = deleteDialog.current;
+    if (!dialog) return;
+    if (deleteTarget && !dialog.open) dialog.showModal();
+    if (!deleteTarget && dialog.open) dialog.close();
+  }, [deleteTarget]);
+
   const [customFolders, setCustomFolders] = useState([]);
   const [text, setText] = useState("");
   const [files, setFiles] = useState([]);
@@ -339,10 +361,15 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }, []);
 
   const refreshConversations = useCallback(async (preferredId) => {
-    const { data, error: listError } = await supabase.from("arthur_conversas")
-      .select("id,titulo,pasta,criado_em,atualizado_em").order("atualizado_em", { ascending: false }).limit(1000);
-    if (listError) throw listError;
-    const list = data || [];
+    const fields = "id,titulo,pasta,criado_em,atualizado_em";
+    const fetchChats = (columns) => supabase.from("arthur_conversas").select(columns)
+      .order("atualizado_em", { ascending: false }).limit(1000);
+    let result = await fetchChats(fields + ",fixado_em,arquivado_em");
+    const canManageChats = !result.error;
+    if (result.error?.code === "42703") result = await fetchChats(fields);
+    if (result.error) throw result.error;
+    setChatActionsAvailable(canManageChats);
+    const list = (result.data || []).sort(compareChats);
     const { data: moduleRows, error: modulesError } = await supabase.from("arthur_modulos").select("nome,icone").order("nome").limit(100);
     const extraFolders = modulesError ? [] : (moduleRows || []).map((item) => `${item.icone || "📁"} ${item.nome}`);
     setCustomFolders(extraFolders);
@@ -350,7 +377,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const requested = new URLSearchParams(window.location.search).get("conversa");
     let selectedId = preferredId || (list.some((item) => item.id === requested) ? requested : "") || window.localStorage.getItem(storageKey);
     if (lockFolder && !list.some((item) => item.id === selectedId && (item.pasta || FOLDERS[0]) === initialFolder)) selectedId = "";
-    if (!list.some((item) => item.id === selectedId)) selectedId = lockFolder ? (list.find((item) => (item.pasta || FOLDERS[0]) === initialFolder)?.id || "") : (list[0]?.id || "");
+    const archivedSelection = list.find((item) => item.id === selectedId)?.arquivado_em;
+    if (!list.some((item) => item.id === selectedId) || (archivedSelection && selectedId !== requested)) {
+      selectedId = list.find((item) => !item.arquivado_em && (!lockFolder || (item.pasta || FOLDERS[0]) === initialFolder))?.id || "";
+    }
+    if (list.find((item) => item.id === selectedId)?.arquivado_em) setArchivedOpen(true);
     if (!selectedId) {
       selectedId = newId();
       const newFolder = lockFolder ? initialFolder : FOLDERS[0];
@@ -381,7 +412,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }, [refreshConversations]);
 
   async function createConversation(folderName = lockFolder ? initialFolder : (selectedFolder === ALL_FOLDERS ? FOLDERS[0] : selectedFolder)) {
-    if (busy || switching) return;
+    if (busy || switching || pendingDelete || chatActionBusy) return;
     setError(""); setHistoryWarning("");
     const id = newId();
     const createdAt = new Date().toISOString();
@@ -398,7 +429,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
 
   async function openConversation(id) {
-    if (id === conversationId || busy || switching) return;
+    if (id === conversationId || busy || switching || pendingDelete || chatActionBusy) return;
     setSwitching(true); setError(""); setHistoryWarning("");
     try {
       await loadConversationMessages(id);
@@ -411,9 +442,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
 
   async function chooseFolder(folderName) {
-    if (lockFolder) return;
+    if (lockFolder || pendingDelete || chatActionBusy) return;
     setSelectedFolder(folderName); setMobileModulePickerOpen(false);
-    if (folderName === ALL_FOLDERS) { setMobileSidebarOpen(false); return; }    const latest = conversations.find((item) => (item.pasta || FOLDERS[0]) === folderName);
+    if (folderName === ALL_FOLDERS) { setMobileSidebarOpen(false); return; }
+    const latest = [...conversations].sort(compareChats)
+      .find((item) => !item.arquivado_em && (item.pasta || FOLDERS[0]) === folderName);
     if (latest) await openConversation(latest.id);
     else await createConversation(folderName);
   }
@@ -429,6 +462,85 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setConversations((old) => old.map((item) => item.id === id ? { ...item, titulo: title } : item));
     setEditingId(""); setEditingTitle("");
   }
+
+  async function changeChatStatus(item, field) {
+    if (busy || switching || chatActionBusy || pendingDelete) return;
+    const newValue = item[field] ? null : new Date().toISOString();
+    setChatActionBusy(true);
+    setChatNotice("");
+    try {
+      const { data, error: updateError } = await supabase.from("arthur_conversas")
+        .update({ [field]: newValue }).eq("id", item.id).select(field).maybeSingle();
+      if (updateError || !data) throw updateError || new Error("Chat indisponível.");
+      setConversations((old) => old.map((chat) => chat.id === item.id ? { ...chat, ...data } : chat));
+      setChatNotice(field === "fixado_em"
+        ? (newValue ? "Chat fixado." : "Chat desafixado.")
+        : (newValue ? "Chat movido para Arquivados." : "Chat restaurado em Seus chats."));
+    } catch {
+      setChatNotice("Não foi possível atualizar o chat. Tente novamente.");
+    } finally {
+      setChatActionBusy(false);
+    }
+  }
+
+  function startDeleteCountdown() {
+    if (!deleteTarget || deleteRequest.current || busy || switching || chatActionBusy) return;
+    const request = { id: deleteTarget.id, deadline: Date.now() + 5000 };
+    deleteRequest.current = request;
+    setDeleteTarget(null);
+    setChatNotice("");
+    setSecondsLeft(5);
+    setPendingDelete(request);
+  }
+
+  function cancelPendingDelete() {
+    if (!deleteRequest.current || deleteRequest.current.committing) return;
+    deleteRequest.current = null;
+    setPendingDelete(null);
+    setChatNotice("Exclusão desfeita.");
+  }
+
+  useEffect(() => {
+    if (!pendingDelete) return;
+    const { id, deadline } = pendingDelete;
+    const countdown = window.setInterval(() => setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000))), 200);
+    const timer = window.setTimeout(async () => {
+      if (deleteRequest.current !== pendingDelete) return;
+      deleteRequest.current = { ...pendingDelete, committing: true };
+      setSecondsLeft(0);
+      window.clearInterval(countdown);
+      try {
+        const { data, error: deleteError } = await supabase.rpc("arthur_excluir_chat", { chat_id: id });
+        if (deleteError || !data) throw deleteError || new Error("Chat indisponível.");
+        setConversations((old) => old.filter((item) => item.id !== id));
+        setResponseMeta((old) => Object.fromEntries(Object.entries(old).filter(([, value]) => value.conversationId !== id)));
+        removeConversationResponseMeta(responseUserId, id);
+        try { window.localStorage.removeItem("arthur-sync-pending:" + id); } catch {}
+        if (id === conversationId) {
+          setConversationId("");
+          setMessages([]);
+          setText("");
+          setFiles([]);
+          previewUrls.current.forEach((url) => URL.revokeObjectURL(url));
+          previewUrls.current.clear();
+          if (fileRef.current) fileRef.current.value = "";
+          try { window.localStorage.removeItem(storageKey); } catch {}
+          const url = new URL(window.location.href);
+          if (url.searchParams.get("conversa") === id) {
+            url.searchParams.delete("conversa");
+            window.history.replaceState(window.history.state, "", url);
+          }
+        }
+        setChatNotice("Chat excluído.");
+      } catch {
+        setChatNotice("Não foi possível confirmar a exclusão. Confira sua conexão e tente novamente.");
+      } finally {
+        deleteRequest.current = null;
+        setPendingDelete(null);
+      }
+    }, Math.max(0, deadline - Date.now()));
+    return () => { window.clearTimeout(timer); window.clearInterval(countdown); };
+  }, [pendingDelete, conversationId, responseUserId, storageKey]);
 
   async function selectFile(event) {
     const selected = Array.from(event.target.files || []);
@@ -500,7 +612,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   async function send() {
     if (listening || transcribing || micStarting) return;
     const prompt = text.trim() || (files.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
-    if (!prompt || busy || switching) return;
+    if (!prompt || composerDisabled) return;
     const started = performance.now();
     workSteps.current = [];
     const upload = files;
@@ -582,15 +694,40 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
 
   async function goToResponse(requestId, targetConversation) {
     setSavedOpen(false); setMobileSidebarOpen(false);
+    if (conversations.some((chat) => chat.id === targetConversation && chat.arquivado_em)) setArchivedOpen(true);
     if (targetConversation !== conversationId) await openConversation(targetConversation);
     setJumpRequest(requestId);
   }
   const pinnedResponses = Object.entries(responseMeta).filter(([, value]) => value.pinned && value.conversationId === conversationId);
-  const savedResponses = Object.entries(responseMeta).filter(([, value]) => value.saved).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+  const savedResponses = Object.entries(responseMeta).filter(([, value]) =>
+    value.saved && conversations.some((chat) => chat.id === value.conversationId)).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
 
   const visibleConversations = lockFolder
     ? conversations.filter((item) => (item.pasta || FOLDERS[0]) === initialFolder)
     : selectedFolder === ALL_FOLDERS ? conversations : conversations.filter((item) => (item.pasta || FOLDERS[0]) === selectedFolder);
+
+  const orderedChats = [...visibleConversations].sort(compareChats);
+  const archivedChats = orderedChats.filter((item) => item.arquivado_em);
+  const activeChatArchived = Boolean(conversations.find((item) => item.id === conversationId)?.arquivado_em);
+  const chatControlsDisabled = busy || switching || chatActionBusy || Boolean(pendingDelete);
+  const composerDisabled = busy || switching || chatActionBusy || Boolean(pendingDelete) || activeChatArchived || !conversationId;
+
+  function renderChat(item) {
+    return <div key={item.id} className={`chat-row ${item.id === conversationId ? "active" : ""}`}>
+      {editingId === item.id ? <div className="rename-row">
+        <input aria-label="Nome do chat" autoFocus value={editingTitle} maxLength={100} onChange={(event) => setEditingTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveConversationTitle(item.id); if (event.key === "Escape") setEditingId(""); }} />
+        <button type="button" title="Salvar nome" onClick={() => saveConversationTitle(item.id)}>✓</button>
+      </div> : <>
+        <button type="button" title={item.titulo} onClick={() => openConversation(item.id)} className="chat-item" disabled={chatControlsDisabled}>{item.titulo || "Nova conversa"}</button>
+        <button type="button" className="edit-chat" title="Editar nome do chat" aria-label={`Editar nome: ${item.titulo || "Nova conversa"}`} onClick={() => { setEditingId(item.id); setEditingTitle(item.titulo || ""); }} disabled={chatControlsDisabled}>✏️</button>
+        {!lockFolder && chatActionsAvailable && <>
+          <button type="button" className="edit-chat chat-trash" title="Excluir chat" aria-label={`Excluir chat: ${item.titulo}`} onClick={() => setDeleteTarget(item)} disabled={chatControlsDisabled}>🗑</button>
+          <button type="button" className="edit-chat" title={item.fixado_em ? "Desafixar chat" : "Fixar chat"} aria-label={item.fixado_em ? "Desafixar chat" : "Fixar chat"} aria-pressed={Boolean(item.fixado_em)} onClick={() => changeChatStatus(item, "fixado_em")} disabled={chatControlsDisabled}>📌</button>
+          <button type="button" className="edit-chat" title={item.arquivado_em ? "Restaurar chat" : "Arquivar chat"} aria-label={item.arquivado_em ? "Restaurar chat" : "Arquivar chat"} onClick={() => changeChatStatus(item, "arquivado_em")} disabled={chatControlsDisabled}>{item.arquivado_em ? "↩" : "🗄"}</button>
+        </>}
+      </>}
+    </div>;
+  }
 
   return (
     <Shell titulo={titulo} sub={subtitulo} mobileCompact>
@@ -611,18 +748,27 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           </div></> : <div className="chat-list-label">Histórico de conferências</div>}
           {!lockFolder && <div className="chat-list-label">Seus chats</div>}
           <div className="chat-list">
-            {visibleConversations.map((item) => <div key={item.id} className={`chat-row ${item.id === conversationId ? "active" : ""}`}>
-              {editingId === item.id ? <div className="rename-row">
-                <input aria-label="Nome do chat" autoFocus value={editingTitle} maxLength={100} onChange={(event) => setEditingTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") saveConversationTitle(item.id); if (event.key === "Escape") setEditingId(""); }} />
-                <button type="button" title="Salvar nome" onClick={() => saveConversationTitle(item.id)}>✓</button>
-              </div> : <>
-                <button type="button" title={item.titulo} onClick={() => openConversation(item.id)} className="chat-item" disabled={busy || switching}>{item.titulo || "Nova conversa"}</button>
-                <button type="button" className="edit-chat" title="Editar nome do chat" aria-label={`Editar nome: ${item.titulo || "Nova conversa"}`} onClick={() => { setEditingId(item.id); setEditingTitle(item.titulo || ""); }} disabled={busy || switching}>✏️</button>
-              </>}
-            </div>)}
-            {!visibleConversations.length && <div className="empty-chats">Nenhum chat nesta pasta. Crie uma conversa para começar.</div>}
+            {orderedChats.filter((item) => !item.arquivado_em).map(renderChat)}
+            {!orderedChats.some((item) => !item.arquivado_em) && <div className="empty-chats">Nenhum chat ativo nesta pasta.</div>}
+            {!lockFolder && chatActionsAvailable && <>
+              <button type="button" className="archived-chats-button" aria-expanded={archivedOpen} onClick={() => setArchivedOpen((open) => !open)}>Arquivados ({archivedChats.length})</button>
+              {archivedOpen && (archivedChats.length ? archivedChats.map(renderChat) : <div className="empty-chats">Nenhum chat arquivado nesta pasta.</div>)}
+            </>}
           </div>
         </aside>
+        <dialog ref={deleteDialog} className="delete-chat-dialog" aria-labelledby="delete-chat-title" onCancel={() => setDeleteTarget(null)}>
+          <h2 id="delete-chat-title">Tem certeza que deseja excluir esse chat?</h2>
+          <p>O histórico de <strong>{deleteTarget?.titulo || "Nova conversa"}</strong> será apagado do banco de dados. Você terá 5 segundos para desfazer.</p>
+          <div className="delete-chat-buttons">
+            <button type="button" autoFocus onClick={() => setDeleteTarget(null)}>Cancelar</button>
+            <button type="button" className="confirm-delete-chat" onClick={startDeleteCountdown}>Sim, quero excluir</button>
+          </div>
+        </dialog>
+        {(pendingDelete || chatNotice) && <div className="chat-management-notice">
+          <span role="status">{pendingDelete ? (secondsLeft ? `Excluindo chat em ${secondsLeft} s…` : "Excluindo chat…") : chatNotice}</span>
+          {pendingDelete && secondsLeft > 0 && <button type="button" onClick={cancelPendingDelete}>Desfazer</button>}
+          {!pendingDelete && <button type="button" onClick={() => setChatNotice("")} aria-label="Dispensar aviso">×</button>}
+        </div>}
         <section className={"chat-panel " + (artMode ? "art-panel" : "")}>
           <div className="mobile-chat-bar">
             <button type="button" className="mobile-history-button" onClick={() => { setMobileModulePickerOpen(false); setMobileSidebarOpen(true); }} aria-label="Abrir histórico de conversas"><span aria-hidden="true">☰</span></button>
@@ -670,10 +816,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
             </div>}
           </div>
           <div className={"composer " + (artMode ? "art-composer" : "")}>
-            {files.length > 0 && <AttachmentPreviews files={files} onRemove={removeFile} disabled={busy || switching} />}
+            {activeChatArchived && <div className="history-warning">Restaure o chat em Arquivados para continuar a conversa.</div>}
+            {files.length > 0 && <AttachmentPreviews files={files} onRemove={removeFile} disabled={composerDisabled} />}
             <div className="voice-input">
-            <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
-              <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
+            <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={composerDisabled} />
+              <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={composerDisabled || transcribing || micStarting} onClick={toggleMicrophone}>
                 {listening ? <span aria-hidden="true">■</span> : <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>}
               </button>
             </div>
@@ -685,8 +832,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
             {error && <div role="alert" className="error-text">{error}</div>}
             <div className="composer-actions">
               <label className="attach-button" htmlFor="arthur-attachment">{artMode ? "＋ Anexar arte / referência" : "📎 Anexar arquivo"}</label>
-              <input id="arthur-attachment" ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple={artMode} onChange={selectFile} disabled={busy || switching} />
-              <button type="button" className="send-button" onClick={send} disabled={busy || switching || listening || transcribing || micStarting || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
+              <input id="arthur-attachment" ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple={artMode} onChange={selectFile} disabled={composerDisabled} />
+              <button type="button" className="send-button" onClick={send} disabled={composerDisabled || listening || transcribing || micStarting || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
             </div>
             <div className="footer-note">{artMode ? "Até 3 arquivos · 12 MB no total. Os anexos ficam privados no Supabase para análise." : "O Arthur mostra as etapas e encerra a consulta com uma resposta ou um erro claro. Imagens e PDFs até 3 MB."}</div>
           </div>
@@ -717,6 +864,20 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         .chat-item{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;border-radius:8px;background:transparent;color:#b8b9c1;padding:9px 10px;cursor:pointer;font:inherit;font-size:12.5px}
         .chat-row.active .chat-item{color:#f4f4f6}
         .edit-chat,.rename-row button{border:0;border-radius:7px;background:transparent;color:#8e9099;padding:6px;cursor:pointer}
+        .edit-chat{width:27px;min-height:30px;padding:3px;flex:none;font-size:14px}
+        .edit-chat[aria-pressed="true"]{background:#facc1533;color:#d9a321}
+        .chat-trash:hover{color:#f87171}
+        .archived-chats-button{margin:10px 0 2px;text-align:left;padding:9px 10px;background:transparent;color:inherit;border:1px solid #8885;border-radius:8px;cursor:pointer}
+        .delete-chat-dialog,.chat-management-notice{background:#202228;color:#f4f4f6;border:1px solid #555761;border-radius:12px;padding:16px;box-shadow:0 12px 40px #0007}
+        .delete-chat-dialog{width:min(420px,calc(100vw - 32px))}
+        .delete-chat-dialog::backdrop{background:#0009}
+        .delete-chat-dialog h2{font-size:17px;margin:0 0 10px}
+        .delete-chat-dialog p{font-size:14px;overflow-wrap:anywhere}
+        .delete-chat-buttons{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+        .delete-chat-buttons button,.chat-management-notice button{border:1px solid #777;background:transparent;color:inherit;border-radius:7px;padding:8px 12px;cursor:pointer}
+        .delete-chat-buttons .confirm-delete-chat{background:#b91c1c;border-color:#b91c1c;color:white}
+        .chat-management-notice{position:fixed;z-index:55;inset:auto 16px max(16px,env(safe-area-inset-bottom)) auto;max-width:calc(100vw - 32px);display:flex;align-items:center;gap:12px;font-size:14px}
+        :global(html[data-theme="light"]) .delete-chat-dialog,:global(html[data-theme="light"]) .chat-management-notice{background:#fff;color:#26272b;border-color:#ddd}
         .edit-chat:hover,.rename-row button:hover{background:#33343b;color:#fff}
         .rename-row{display:flex;width:100%;gap:4px;padding:3px}
         .rename-row input{min-width:0;flex:1;background:#191a20;color:#f2f2f5;border:1px solid #444650;border-radius:7px;padding:7px;font:inherit;font-size:12px}

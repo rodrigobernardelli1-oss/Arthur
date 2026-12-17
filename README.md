@@ -13,3 +13,11 @@ Telas prontas: login, Financeiro (contas a receber por fotografia), Produção e
 6. Deploy. Se der erro, mande o log para o Arthur corrigir.
 
 Nunca coloque a chave "service_role" no site.
+
+### Gerenciar Seus chats
+
+Aplique `supabase/migrations/20261217_arthur_gerenciar_chats.sql` após as migrações do histórico de conversas e de preferências de respostas. As ações ficam disponíveis quando o Supabase expõe os campos da migração.
+
+O alfinete mantém a conversa no topo da lista. Arquivar guarda a conversa na seção **Arquivados** da pasta atual. A seta de restauração traz o chat de volta à lista ativa.
+
+A lixeira pede confirmação e oferece cinco segundos para desfazer. Se a página for fechada antes do fim da contagem, a exclusão é cancelada. No fim da contagem, o Supabase apaga a conversa, as mensagens e as preferências de resposta do proprietário. A ação preserva cópias exportadas, registros de outros módulos e arquivos no Storage.
