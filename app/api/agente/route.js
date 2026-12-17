@@ -640,6 +640,36 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
       return !error && !conversationError && !artError;
     }
 
+    // Perguntas diretas de vencimento não precisam aguardar um modelo.
+    const normalizedQuestion = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/[?!.,]/g, "").replace(/\s+/g, " ");
+    if (!attachments.length && /^(?:(?:quais (?:as |sao as )?contas (?:que (?:tem|temos|ha) )?para pagar)|(?:o que (?:temos|tenho|tem) (?:para|pra) pagar)|(?:contas (?:a|para) pagar)) (?:hoje|no dia de hoje)$/.test(normalizedQuestion)) {
+      onProgress("Consultando os vencimentos de hoje no financeiro…");
+      const today = todaySaoPaulo();
+      const rows = [];
+      let complete = true;
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await supabase.from("financeiro_lancamentos")
+          .select("id,tipo,descricao,favorecido,documento,vencimento,valor,status,conta_bancaria")
+          .eq("vencimento", today).order("id").range(offset, offset + 999);
+        if (error) { complete = false; break; }
+        rows.push(...(data || []));
+        if ((data || []).length < 1000) break;
+        if (offset >= 19000) { complete = false; break; }
+      }
+      const normalize = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[_-]/g, " ");
+      const due = rows.filter((row) => /pagar/.test(normalize(row.tipo)) && !/\b(pago|paga|quitado|quitada|cancelado|cancelada|baixado|baixada)\b/.test(normalize(row.status)));
+      const dateLabel = today.split("-").reverse().join("/");
+      const money = (v) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+      const lines = due.map((row) => "• **" + (row.favorecido || row.descricao || "Título sem identificação") + "** · " + money(row.valor) + " · " + (row.status || "status não informado") + (row.documento ? " · " + row.documento : ""));
+      const answer = "**Contas a pagar · " + dateLabel + "**\n\n" +
+        (lines.length ? lines.join("\n") + "\n\n**Total dos registros encontrados: " + money(due.reduce((sum, row) => sum + Number(row.valor || 0), 0)) + "**" :
+          complete ? "Nenhuma conta em aberto com vencimento hoje nos lançamentos atuais consultados." : "Não consegui confirmar os vencimentos no banco de lançamentos atuais.") +
+        "\n\nFonte: lançamentos financeiros atuais." + (!complete ? " Consulta incompleta. Confira o acesso ao banco antes de considerar o total." : "") +
+        " Relatórios históricos e provisões podem conter informações adicionais.";
+      const historySaved = await saveTurn(answer);
+      return json(200, { answer, historySaved });
+    }
+
     if (!attachments.length && generalReportIntent(message, body.history)) {
       const report = await latestReport(supabase, folder, authData.user.id, message, onProgress);
       if (report.answer && (report.isToday || !/hoje|do dia/i.test(message))) {
@@ -1026,6 +1056,11 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
 }
 
 export async function POST(request) {
+  // Alguns navegadores interrompem respostas SSE longas. JSON mantém o mesmo
+  // processamento e devolve o resultado sem depender de ReadableStream no cliente.
+  if (request.headers.get("accept")?.includes("application/json")) {
+    return handleAgent(request);
+  }
   const encoder = new TextEncoder();
   let cancelled = false;
   const stream = new ReadableStream({
@@ -1035,6 +1070,11 @@ export async function POST(request) {
         try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); } catch { cancelled = true; }
       };
       send({ type: "progress", message: "Iniciando consulta…" });
+      const heartbeat = setInterval(() => {
+        if (!cancelled) {
+          try { controller.enqueue(encoder.encode(": keep-alive\n\n")); } catch { cancelled = true; }
+        }
+      }, 12000);
       void (async () => {
         try {
           const response = await handleAgent(request, (message) => send({ type: "progress", message }));
@@ -1044,6 +1084,8 @@ export async function POST(request) {
         } catch (error) {
           send({ type: "done", ok: false, payload: { error: error?.message || "Não consegui concluir agora." } });
           if (!cancelled) controller.close();
+        } finally {
+          clearInterval(heartbeat);
         }
       })();
     },

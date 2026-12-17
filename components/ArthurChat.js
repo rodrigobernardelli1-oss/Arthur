@@ -614,13 +614,23 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       } else {
         setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item));
       }
+      // WebKit pode encerrar o fluxo SSE com "Load failed" antes do evento final.
+      const useJson = /iPad|iPhone|iPod|AppleWebKit/i.test(navigator.userAgent) &&
+        !/Chrome|Chromium|Edg|OPR|Android/i.test(navigator.userAgent) || !window.ReadableStream;
       const response = await fetch("/api/agente", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream", Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(285000),
+        headers: { "Content-Type": "application/json", Accept: useJson ? "application/json" : "text/event-stream", Authorization: `Bearer ${token}` },
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(285000) : undefined,
         body: JSON.stringify({ requestId, conversationId, conversationTitle, folder: folderName, message: prompt, history: previous, attachment: artMode ? null : (attachments[0] || null), attachments: artMode ? attachments : undefined })
       });
-      const result = await readAgentStream(response);
+      let result;
+      if (useJson) {
+        const payload = await response.json();
+        if (!response.ok || payload.error) throw new Error(payload.error || `Servidor HTTP ${response.status}.`);
+        result = payload;
+      } else {
+        result = await readAgentStream(response);
+      }
       const seconds = Math.max(1, Math.round((performance.now() - started) / 1000));
       setMessages((old) => [...old, { role: "assistant", requestId, content: result.answer || "Não recebi uma resposta." }]);
       if (result.historySaved !== false) {
@@ -629,11 +639,28 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       if (result.historySaved === false) setHistoryWarning(artMode ? "O parecer chegou, mas não foi gravado no histórico compartilhado. Execute a migração 04_arthur_conferencias_arte.sql no Supabase e tente novamente." : "A resposta chegou, mas o histórico não foi salvo. Confira se a migração do Supabase foi executada.");
       setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item).sort((a, b) => b.atualizado_em.localeCompare(a.atualizado_em)));
     } catch (e) {
+      const networkFailure = e instanceof TypeError || /load failed|failed to fetch|network|connection|conexão|fluxo/i.test(e.message || "");
+      // A função pode ter concluído depois da queda da conexão. Recupere a
+      // resposta persistida sem reenviar uma operação que pode alterar o banco.
+      if (networkFailure) {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          try {
+            const { data: saved } = await supabase.from("arthur_mensagens").select("conteudo")
+              .eq("conversa_id", conversationId).eq("request_id", requestId).eq("papel", "assistant").maybeSingle();
+            if (saved?.conteudo) {
+              setMessages((old) => [...old, { role: "assistant", requestId, content: saved.conteudo }]);
+              return;
+            }
+          } catch {}
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+      }
       const failureMessage = e.name === "TimeoutError" || e.name === "AbortError"
-        ? "A consulta excedeu o tempo de resposta e foi encerrada. Sua mensagem ficou salva; tente novamente em instantes."
+        ? "A consulta demorou além do limite. Reabra a conversa para verificar se a resposta foi salva."
+        : networkFailure ? "A conexão com o Arthur foi interrompida. Reabra a conversa para verificar se a resposta foi salva antes de reenviar."
         : `Não consegui concluir: ${e.message}`;
       setMessages((old) => [...old, { role: "assistant", content: failureMessage }]);
-      if (conversationId && requestId) {
+      if (!networkFailure && conversationId && requestId) {
         const saved = await supabase.from("arthur_mensagens").upsert({ conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: failureMessage }, { onConflict: "request_id,papel", ignoreDuplicates: true });
         if (saved.error) setHistoryWarning("A resposta de erro não foi salva. Confira a migração do Supabase.");
       }
