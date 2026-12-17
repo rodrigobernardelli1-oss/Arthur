@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { supabase } from "../lib/supabase";
 
 export function useChatOrganization({ conversations, setConversations, onHide, onDeleted, warn, ready }) {
@@ -111,26 +112,116 @@ export function useChatOrganization({ conversations, setConversations, onHide, o
   };
 }
 
-export function ChatActions({chat, org, disabled}) {
+function MenuIcon({name}) {
+  const paths={
+    more:<><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></>,
+    edit:<><path d="m14 5 5 5M4 20l4.5-1 12-12a2 2 0 0 0-3-3l-12 12L4 20z"/></>,
+    pin:<><path d="m14 3 7 7-3 1-4 4-1 4-8-8 4-1 4-4 1-3zM9 15l-6 6"/></>,
+    archive:<><path d="M3 4h18v5H3zM5 9v11h14V9M9 13h6"/></>,
+    trash:<><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></>
+  };
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+export function ChatPinMark() {
+  return <span className="org-pin-mark" aria-label="Chat fixado"><MenuIcon name="pin"/></span>;
+}
+
+export function ChatActions({chat, org, disabled, onRename}) {
+  const [open,setOpen]=useState(false), [position,setPosition]=useState({top:0,left:0});
+  const trigger=useRef(null), menu=useRef(null), timer=useRef(null), latched=useRef(false);
+  const menuId="chat-actions-"+chat.id;
+  function clearTimer(){ if(timer.current) {clearTimeout(timer.current);timer.current=null;} }
+  function close(){ clearTimer();latched.current=false;setOpen(false); }
+  function show(focus=false) {
+    clearTimer();
+    const rect=trigger.current?.getBoundingClientRect();
+    if(!rect || disabled) return;
+    const width=190, height=180;
+    setPosition({left:Math.max(8,Math.min(window.innerWidth-width-8,rect.right-width)),
+      top:Math.max(8,Math.min(window.innerHeight-height-8,rect.bottom+4))});
+    setOpen(true);
+    if(focus) requestAnimationFrame(()=>menu.current?.querySelector("button")?.focus());
+  }
+  function leave() {
+    clearTimer();
+    if(!latched.current) timer.current=setTimeout(close,180);
+  }
+  useEffect(()=>()=>clearTimer(),[]);
+  useEffect(()=>{
+    if(!open) return;
+    function outside(e) { if(!trigger.current?.contains(e.target) && !menu.current?.contains(e.target)) close(); }
+    function key(e) { if(e.key==="Escape") {e.stopPropagation();close();trigger.current?.focus();} }
+    function move(){close();}
+    document.addEventListener("pointerdown",outside);
+    document.addEventListener("focusin",outside);
+    document.addEventListener("keydown",key);
+    window.addEventListener("resize",move);
+    window.addEventListener("scroll",move,true);
+    return ()=>{
+      document.removeEventListener("pointerdown",outside);
+      document.removeEventListener("focusin",outside);
+      document.removeEventListener("keydown",key);
+      window.removeEventListener("resize",move);
+      window.removeEventListener("scroll",move,true);
+    };
+  },[open]);
+  function menuKeys(e) {
+    if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key)) return;
+    e.preventDefault();
+    const items=Array.from(menu.current?.querySelectorAll("button")||[]);
+    const index=items.indexOf(document.activeElement);
+    const next=e.key==="Home"?0:e.key==="End"?items.length-1:e.key==="ArrowDown"?(index+1)%items.length:(index-1+items.length)%items.length;
+    items[next]?.focus();
+  }
+  const actions=[
+    ["edit","Renomear",()=>onRename?.(chat)],
+    ["pin",chat.fixado_em?"Desafixar":"Fixar no topo",()=>org.pin(chat)],
+    ["archive",chat.arquivado_em?"Desarquivar":"Arquivar",()=>org.archive(chat)],
+    ["trash","Excluir",()=>org.askDelete(chat)]
+  ];
   return <div className="org-actions">
-    <button type="button" disabled={disabled} title={chat.fixado_em?"Desafixar chat":"Fixar chat"} aria-label={chat.fixado_em?"Desafixar chat":"Fixar chat"} onClick={()=>org.pin(chat)}>{chat.fixado_em?"★":"☆"}</button>
-    <button type="button" disabled={disabled} title={chat.arquivado_em?"Desarquivar chat":"Arquivar chat"} aria-label={chat.arquivado_em?"Desarquivar chat":"Arquivar chat"} onClick={()=>org.archive(chat)}>
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d="M3 4h18v5H3zM5 9v11h14V9m-10 4h6"/></svg>
+    <button type="button" ref={trigger} className="org-menu-trigger" disabled={disabled}
+      aria-label={"Opções do chat "+(chat.titulo||"Nova conversa")} aria-haspopup="menu" aria-expanded={open}
+      aria-controls={open?menuId:undefined}
+      onPointerEnter={e=>{if(e.pointerType==="mouse" && !open){clearTimer();timer.current=setTimeout(()=>show(),200);}else clearTimer();}}
+      onPointerLeave={e=>{if(e.pointerType==="mouse")leave();}}
+      onClick={e=>{if(latched.current){close();return;}latched.current=true;show(e.detail===0);}}
+      onKeyDown={e=>{if(e.key==="ArrowDown"){e.preventDefault();latched.current=true;show(true);}}}>
+      <MenuIcon name="more"/>
     </button>
-    <button type="button" className="org-trash" disabled={disabled} title="Excluir chat" aria-label="Excluir chat" onClick={()=>org.askDelete(chat)}>
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>
-    </button>
+    {open && typeof document!=="undefined" && createPortal(
+      <div id={menuId} ref={menu} className="org-popup" role="menu" aria-label="Opções do chat"
+        style={{top:position.top,left:position.left}} onKeyDown={menuKeys}
+        onPointerEnter={e=>{if(e.pointerType==="mouse")clearTimer();}}
+        onPointerLeave={e=>{if(e.pointerType==="mouse")leave();}}>
+        {actions.map(([icon,label,action])=><button key={icon} type="button" role="menuitem"
+          className={icon==="trash"?"org-popup-delete":""} onClick={()=>{close();action();}}>
+          <MenuIcon name={icon}/><span>{label}</span>
+        </button>)}
+      </div>,document.body)}
   </div>;
 }
 
 export function ChatOrganizationStyles() {
   return <style jsx global>{`
-    .org-actions{display:flex;align-items:center;gap:1px;flex:none}
-    .org-actions button,.org-dialog-actions button,.org-notices button{font:inherit;cursor:pointer}
-    .org-actions button{display:grid;place-items:center;background:transparent;border:0;color:inherit;opacity:.72;border-radius:6px;width:23px;height:28px;padding:2px}
-    .org-actions button:hover{opacity:1;background:#8882}
-    .org-actions button:disabled{opacity:.35;cursor:wait}
-    .org-actions .org-trash:hover{color:#ef4444;background:#ef444418}
+    .org-actions{display:flex;align-items:center;flex:none}
+    .org-menu-trigger{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:transparent;color:#92959d;cursor:pointer;opacity:0;transition:opacity .15s,background .15s}
+    .chat-row:hover .org-menu-trigger,.chat-row:focus-within .org-menu-trigger,.org-menu-trigger[aria-expanded="true"]{opacity:1}
+    .org-menu-trigger:hover,.org-menu-trigger[aria-expanded="true"]{background:#8882;color:#b2b5bd}
+    .org-menu-trigger:disabled{cursor:default;opacity:.3}
+    .org-pin-mark{display:inline-flex;vertical-align:middle;color:#92959d;margin-right:5px}
+    .org-pin-mark svg{width:12px;height:12px}
+    .org-popup{position:fixed;z-index:10001;width:190px;box-sizing:border-box;padding:5px;border:1px solid #8884;border-radius:12px;background:#24252b;color:#e5e6e9;box-shadow:0 8px 26px #0004}
+    .org-popup button{width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;border:0;border-radius:7px;background:transparent;color:inherit;font:inherit;font-size:13px;text-align:left;cursor:pointer}
+    .org-popup button svg{color:#9b9da5;flex:none}
+    .org-popup button:hover,.org-popup button:focus-visible{background:#8882;outline:none}
+    .org-popup .org-popup-delete{color:#ef7777}
+    .org-popup .org-popup-delete svg{color:inherit}
+    html[data-theme="light"] .org-popup{background:#fff;color:#30323a;box-shadow:0 6px 24px #0002}
+    html[data-theme="light"] .org-menu-trigger:hover{color:#555861}
+    @media (hover:none){.org-menu-trigger{opacity:.8}}
+    .org-dialog-actions button,.org-notices button{font:inherit;cursor:pointer}
     .org-backdrop{position:fixed;inset:0;z-index:10000;background:#0007;display:grid;place-items:center;padding:16px}
     .org-dialog{width:min(100%,390px);box-sizing:border-box;background:var(--org-bg,#202127);color:#f5f5f5;border:1px solid #8885;border-radius:16px;padding:20px;box-shadow:0 12px 45px #0005}
     html[data-theme="light"] .org-dialog{background:#fff;color:#24252b}
@@ -143,4 +234,5 @@ export function ChatOrganizationStyles() {
     .org-section-toggle{background:transparent;color:inherit;text-align:left;border:0;padding:10px 9px;font:inherit;font-size:13px;cursor:pointer}
   `}</style>;
 }
+
 
