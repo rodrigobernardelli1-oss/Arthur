@@ -229,9 +229,10 @@ async function querySource(supabase, args, onProgress = () => {}, userId = null)
     if (cfg.activeColumn) q = q.eq(cfg.activeColumn, true);
     if (cfg.companyColumn) q = q.eq(cfg.companyColumn, cfg.companyValue);
     if (cfg.userColumn) q = q.eq(cfg.userColumn, userId);
-    if (cfg.dateColumn) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(args.date_from || "")) q = q.gte(cfg.dateColumn, args.date_from);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(args.date_to || "")) q = q.lte(cfg.dateColumn, args.date_to);
+    const dateColumn = args.date_field && cfg.columns.includes(args.date_field) ? args.date_field : cfg.dateColumn;
+    if (dateColumn) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(args.date_from || "")) q = q.gte(dateColumn, args.date_from);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(args.date_to || "")) q = q.lte(dateColumn, args.date_to);
     }
     if (term && cfg.search.length) {
       const safe = escapeFilter(term);
@@ -390,8 +391,7 @@ async function handleAgent(request, onProgress = () => {}) {
       process.env.OPENAI_API_KEY, process.env.OPENAI_API_KEY_2
     ].filter(Boolean))];
     const gatewayKey = process.env.ENABLE_PAID_AI_GATEWAY === "true" ? (process.env.AI_GATEWAY_API_KEY || null) : null;
-    const hasAnyAIKey = googleKeys.length > 0 || openaiKeys.length > 0 || Boolean(gatewayKey);
-    if (!supabaseUrl || !anonKey || !hasAnyAIKey) return json(500, { error: "Configure o Supabase e ao menos uma chave Gemini, OpenAI ou Vercel AI Gateway." });
+    if (!supabaseUrl || !anonKey) return json(500, { error: "Configure a conexão do Supabase na Vercel." });
 
     const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
     if (!token) return json(401, { error: "Sua sessão expirou. Saia e entre novamente no Arthur." });
@@ -590,7 +590,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
     for (const attachment of attachments) googleUserParts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
     googleContents.push({ role: "user", parts: googleUserParts });
 
-    async function saveTurn(answer) {
+    async function saveTurn(answer, options = {}) {
       if (!conversationId) return false;
       const conversationTitle = String(body.conversationTitle || "").trim();
       const title = !conversationTitle || conversationTitle === "Nova conversa" ? message.slice(0, 72) : conversationTitle.slice(0, 100);
@@ -606,7 +606,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
       if (error) console.error("Histórico Arthur não salvo:", error.code, error.message);
 
       let artError = null;
-      if (folder === "🎨 Conferência de Artes" && attachments.length > 0) {
+      if (!options.skipArt && folder === "🎨 Conferência de Artes" && attachments.length > 0) {
         onProgress("Salvando o parecer no histórico compartilhado de artes…");
         const combined = message + "\n" + answer + "\n" + attachments.map((item) => item.filename).join("\n");
         const osMatch = combined.match(/\b(?:OS\s*[:#-]?\s*)?(\d{5,6})\b/i);
@@ -719,7 +719,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
       const response = await fetch("https://ai-gateway.vercel.sh/v1/responses", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${gatewayKey}` },
-        signal: AbortSignal.timeout(Math.max(1000, Math.min(35000, requestDeadline - Date.now() - 10000))),
+        signal: AbortSignal.timeout(Math.max(1000, Math.min(20000, providerTimeLeft()))),
         body: JSON.stringify({ model: gatewayModel, instructions: systemInstruction, input, tools: [declaration, ...writeDeclarations], tool_choice: "auto", max_output_tokens: maxResponseTokens, store: false })
       });
       const raw = await response.text();
@@ -729,12 +729,15 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
       return result;
     }
 
+    let providerDeadline = requestDeadline;
+    const providerTimeLeft = () => Math.min(providerDeadline, requestDeadline - 10000) - Date.now();
+
     async function askOpenAI() {
       const errors = [];
       for (let keyIndex = 0; keyIndex < openaiKeys.length; keyIndex++) {
         const apiKey = openaiKeys[keyIndex];
         for (let attempt = 0; attempt < 2; attempt++) {
-          if (requestDeadline - Date.now() < 12000) break;
+          if (providerTimeLeft() < 1000) break;
           onProgress(attempt === 0
             ? (keyIndex === 0 ? "Consultando OpenAI como provedor alternativo…" : "Tentando a chave reserva da OpenAI…")
             : "OpenAI está ocupado; tentando novamente…");
@@ -743,7 +746,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
             response = await fetch("https://api.openai.com/v1/responses", {
               method: "POST",
               headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
-              signal: AbortSignal.timeout(Math.max(1000, Math.min(35000, requestDeadline - Date.now() - 10000))),
+              signal: AbortSignal.timeout(Math.max(1000, Math.min(20000, providerTimeLeft()))),
               body: JSON.stringify({
                 model: openaiModel,
                 instructions: systemInstruction,
@@ -762,13 +765,18 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
           let result;
           try { result = raw ? JSON.parse(raw) : {}; }
           catch { errors.push("A OpenAI respondeu com um formato inválido."); break; }
-          if (response.ok) return result;
+          if (response.ok) {
+            if (result.error || ["failed", "incomplete", "cancelled"].includes(result.status) || (!result.output?.length && !result.output_text)) {
+              errors.push("Resposta vazia ou incompleta da OpenAI."); break;
+            }
+            return result;
+          }
           const status = result.error?.status || "";
           const transient = [408, 429, 500, 502, 503, 504].includes(response.status) ||
             ["rate_limit_exceeded", "server_error", "temporarily_unavailable"].includes(status);
           errors.push(result.error?.message || "OpenAI respondeu HTTP " + response.status + ".");
           if ([401, 403].includes(response.status)) break;
-          if (transient && attempt === 0 && requestDeadline - Date.now() > 20000) {
+          if (transient && attempt === 0 && providerTimeLeft() > 3000) {
             onProgress("OpenAI está temporariamente indisponível; vou tentar novamente…");
             await new Promise((resolve) => setTimeout(resolve, 900 + Math.floor(Math.random() * 300)));
             continue;
@@ -788,7 +796,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
 
     async function askGeminiDirect() {
       const functionDeclarations = [declaration, ...writeDeclarations].map(({ type, name, description, parameters }) => ({ name, description, parameters: geminiSchema(parameters) }));
-      const models = [...new Set([geminiModel, "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])];
+      const models = [...new Set([geminiModel, "gemini-3.8-flash", "gemini-3.5-flash-lite"])];
       let lastError;
       let lastStatus = 0;
       let anyKeyRejected = false;
@@ -813,7 +821,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
               response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(selectedModel) + ":generateContent", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-                signal: AbortSignal.timeout(Math.max(1000, Math.min(35000, requestDeadline - Date.now() - 10000))),
+                signal: AbortSignal.timeout(Math.max(1000, Math.min(20000, providerTimeLeft()))),
                 body: JSON.stringify({
                   systemInstruction: { parts: [{ text: systemInstruction }] },
                   contents: googleContents,
@@ -824,7 +832,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
             } catch (error) {
               lastError = error;
               if (error?.name === "TimeoutError" || error?.name === "AbortError") {
-                if (requestDeadline - Date.now() > 20000 && (modelIndex < models.length - 1 || keyIndex < googleKeys.length - 1)) break;
+                if (providerTimeLeft() > 3000 && (modelIndex < models.length - 1 || keyIndex < googleKeys.length - 1)) break;
                 throw new Error("O Gemini demorou para responder. Vou verificar os outros provedores configurados.");
               }
               break;
@@ -834,7 +842,12 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
             let result;
             try { result = raw ? JSON.parse(raw) : {}; }
             catch { throw new Error("O Gemini respondeu com um formato inválido."); }
-            if (response.ok) return result.candidates?.[0]?.content;
+            if (response.ok) {
+              const content = result.candidates?.[0]?.content;
+              if (content?.parts?.length) return content;
+              lastError = new Error("O Gemini retornou uma resposta vazia.");
+              break;
+            }
 
             lastStatus = response.status;
             const errorStatus = result.error?.status;
@@ -851,7 +864,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
               if ([400, 404, 422].includes(response.status)) break;
               throw new Error("Gemini recusou esta solicitação (HTTP " + response.status + ").");
             }
-            if (attempt === 0 && requestDeadline - Date.now() > 20000) {
+            if (attempt === 0 && providerTimeLeft() > 3000) {
               const backoffMs = Math.min(2500, 700 * (2 ** (attempt + modelIndex))) + Math.floor(Math.random() * 250);
               onProgress("Gemini está ocupado; aguardando um instante antes de tentar outra vez…");
               await new Promise((resolve) => setTimeout(resolve, backoffMs));
@@ -893,6 +906,8 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
           onProgress(label + " como provedor alternativo…");
         }
         try {
+          // Cada provedor tem um orçamento próprio para preservar tempo para a reserva.
+          providerDeadline = Math.min(requestDeadline - 10000, Date.now() + (name === "gemini" ? 35000 : 28000));
           const result = await ask();
           activeProvider = name;
           return { provider: name, result };
@@ -902,27 +917,78 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
           onProgress(label + " indisponível; verificando o próximo provedor…");
         }
       }
-      const last = errors[errors.length - 1];
-      if (last?.message && errors.length === 1 && googleKeys.length > 0 && openaiKeys.length === 0 && !gatewayKey) {
-        throw new Error("Não consegui gerar o parecer nesta tentativa: os modelos Gemini disponíveis estão temporariamente indisponíveis. A mensagem ficou salva; tente novamente em alguns minutos.");
-      }
-      if (last?.message) {
-        if (/credit card|add a credit card|insufficient.*credit|credits.*(required|available)/i.test(last.message)) {
-          throw new Error("O provedor reserva Vercel exige créditos e cartão. Não consegui concluir esta consulta; tente novamente pelo Gemini ou configure outra chave de IA.");
-        }
-        throw new Error(last.message);
-      }
-      throw new Error("Nenhum provedor de IA reserva está configurado. Adicione outra chave de IA na Vercel.");
+      // A interface recebe a causa final apenas se nenhuma fonte de dados puder ser usada.
+      const failure = new Error("Os serviços de IA estão temporariamente indisponíveis.");
+      failure.providerFailures = errors.map((error) => String(error?.message || "").slice(0, 200));
+      throw failure;
     }
 
     const consultedResults = [];
+    async function answerFromAvailableSources() {
+      if (attachments.length) {
+        const answer = "Não foi possível concluir a análise dos anexos porque os serviços de IA estão indisponíveis. Os arquivos continuam na conversa quando o armazenamento foi confirmado. Tente novamente mais tarde. Nenhum parecer foi liberado.";
+        const historySaved = await saveTurn(answer, { skipArt: true });
+        return json(200, { answer, historySaved, partial: true });
+      }
+      onProgress("Consultando os dados salvos diretamente…");
+      const normalized = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      const rules = [
+        [/pagar|pagamento|paguei|boleto|fornecedor|financeir/, ["financeiro_lancamentos", "contas_pagar"]],
+        [/receber|recebimento|cliente|recebivel/, ["contas_receber", "financeiro_lancamentos"]],
+        [/producao|\bos\b|ordem|montagem/, ["ordens_producao"]],
+        [/cordao|gorgurao|compras|estoque/, ["compras_cordoes"]],
+        [/arte|conferencia|gabarito/, ["conferencias_arte"]],
+        [/frete|logistica|veiculo|motorista/, ["registros_operacionais"]]
+      ];
+      const byFolder = {
+        "💲 Financeiro": ["financeiro_lancamentos", "contas_pagar", "contas_receber"],
+        "🏭 Produção e OS": ["ordens_producao"],
+        "📦 Compras e Estoque": ["compras_cordoes"],
+        "🎨 Conferência de Artes": ["conferencias_arte"],
+        "🚚 Logística e Veículos": ["registros_operacionais"]
+      };
+      const matched = [...new Set(rules.filter(([pattern]) => pattern.test(normalized)).flatMap(([, sources]) => sources))];
+      const sources = (matched.length ? matched : (byFolder[folder] || [])).slice(0, 3);
+      const generic = new Set("financeiro financeira pagar paguei pagamento receber recebimento contas conta hoje vencimento vencem fornecedor fornecedores cliente clientes producao ordem ordens montagem compras estoque arte conferencia gabarito frete logistica veiculo veiculos motorista relatorio recente saldo total valor valores".split(" "));
+      const terms = knowledgeTerms(message, history).filter(t => !generic.has(t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()));
+      const term = terms.length ? terms.slice(0, 3).join(" ") : "";
+      const today = /\bhoje\b/.test(normalized) ? todaySaoPaulo() : null;
+      const results = consultedResults.length ? consultedResults : (await Promise.all(sources.map(async source => {
+        try {
+          return await querySource(supabase, { source, limit: 30, ...(term ? { query: term } : {}),
+            ...(today && SOURCES[source].dateColumn ? { date_from: today, date_to: today, ...(source === "financeiro_lancamentos" && /pagar|vencim/.test(normalized) ? { date_field: "vencimento" } : {}) } : {}) }, onProgress, authData.user.id);
+        } catch { return { error: true, source: SOURCES[source].label }; }
+      })));
+      const sections = results.filter(r => !r.error && r.rows?.length).map(r => {
+        const lines = r.rows.slice(0, 12).map(row => Object.entries(row)
+          .filter(([key, value]) => value != null && value !== "" && !["id", "search_text", "criado_em", "atualizado_em"].includes(key))
+          .slice(0, 6).map(([key, value]) => key + ": " + String(typeof value === "object" ? JSON.stringify(value) : value).slice(0, 180)).join(" · "));
+        return "**" + r.source + "**" + (r.snapshot_date ? " · data-base " + r.snapshot_date : "") +
+          "\n" + lines.map(line => "• " + line).join("\n") +
+          (r.count > lines.length ? "\nExibindo " + lines.length + " de " + r.count + " registros." : "") +
+          (r.notice ? "\n" + r.notice : "");
+      });
+      if (!sections.length && knowledge.selected && excerpts) {
+        sections.push("Trechos da base de conhecimento, para conferência\n" + excerpts.slice(0, 2400));
+      }
+      const failed = results.filter(r => r.error).map(r => r.source || "fonte indisponível");
+      const header = "A IA está temporariamente indisponível. " + (sections.length
+        ? "Consegui recuperar estes registros diretamente do banco." : "Não consegui obter registros suficientes para responder com segurança.");
+      const answer = header + (sections.length ? "\n\n" + sections.join("\n\n") : "") +
+        (failed.length ? "\n\nFontes que falharam: " + failed.join(", ") + "." : "") +
+        "\n\nA consulta é parcial. Nenhuma alteração adicional foi feita nesta etapa.";
+      const historySaved = await saveTurn(answer);
+      return json(200, { answer, historySaved, partial: true });
+    }
     for (let round = 0; round < 6; round++) {
       let output = [];
       let calls = [];
       let googleModelContent = null;
       let googleParts = [];
       let googleFunctionResponses = [];
-      const modelResponse = await askAnyProvider();
+      let modelResponse;
+      try { modelResponse = await askAnyProvider(); }
+      catch { return answerFromAvailableSources(); }
       const responseProvider = modelResponse.provider;
       const result = modelResponse.result;
 
