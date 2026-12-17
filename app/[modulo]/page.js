@@ -1,5 +1,6 @@
 "use client";
 import Shell from "../../components/Shell";
+import { RegistrosSetor } from "../../components/AcoesArthur";
 import { MODULOS } from "../../components/Shell";
 import { usePathname } from "next/navigation";
 import ArthurChat from "../../components/ArthurChat";
@@ -20,5 +21,9 @@ export default function EmBreve() {
       />
     );
   }
+  if (p === "comercial" || p === "auditoria") return <Shell titulo={m ? m[1] : "Módulo"} sub="Registros operacionais confirmados pelo agente.">
+    <RegistrosSetor setor={p} />
+  </Shell>;
   return <Shell titulo={m ? m[1] : "Módulo"} sub="Este módulo ainda não foi montado. Os dados já estão no banco; as telas entram nas próximas versões." />;
 }
+
