@@ -10,6 +10,38 @@ import ResponseControls, { ResponseThinking } from "./ResponseControls";
 import { loadResponseMeta, saveResponseMeta } from "../lib/response-interface";
 import { supabase } from "../lib/supabase";
 
+function chatLoadError(error) {
+  const code=String(error?.code || error?.status || "");
+  const message=String(error?.message || "");
+  if (["401","403","PGRST301","PGRST303"].includes(code) || /jwt|session|sessão|refresh token/i.test(message))
+    return "Sua sessão do Supabase expirou. Saia e entre novamente no Arthur.";
+  if (code==="42501" || /row.level security|permission denied/i.test(message))
+    return "O Supabase negou acesso aos chats. Confira as políticas RLS e a sessão do usuário. Código 42501.";
+  if (["42P01","PGRST205"].includes(code))
+    return "Uma tabela de conversas não está disponível neste projeto Supabase. Confira a migração de persistência do Arthur.";
+  if (["42703","PGRST204"].includes(code))
+    return "O esquema de conversas está incompleto. Confira as migrações de persistência e organização no Supabase.";
+  if (code==="23502")
+    return "O banco recusou um campo obrigatório da conversa. Confira a migração de persistência do Arthur. Código 23502.";
+  if (/fetch|network|failed to load/i.test(message))
+    return "Não foi possível conectar ao Supabase. Confira a conexão e tente novamente.";
+  return "Não foi possível carregar seus chats." + (code ? " Código " + code + "." : " Confira a sessão e tente novamente.");
+}
+
+async function chatUserId() {
+  let result=await supabase.auth.getUser();
+  if (result.error || !result.data?.user) {
+    if (/fetch|network|failed to load/i.test(result.error?.message || "")) throw result.error;
+    const refreshed=await supabase.auth.refreshSession();
+    if (refreshed.error && /fetch|network|failed to load/i.test(refreshed.error.message || "")) throw refreshed.error;
+    if (!refreshed.error && refreshed.data?.session) result=await supabase.auth.getUser();
+  }
+  if (result.error || !result.data?.user) {
+    const error=new Error("Sessão inválida"); error.code="401"; throw error;
+  }
+  return result.data.user.id;
+}
+
 const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes"];
 const ALL_FOLDERS = "Todas as pastas";
 const newId = () => window.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
@@ -207,6 +239,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }, [savedOpen, responseMeta]);
   const [conversations, setConversations] = useState([]);
   const [orgReady,setOrgReady]=useState(false);
+  const [chatLoadFailed,setChatLoadFailed]=useState(false);
+  const [chatReload,setChatReload]=useState(0);
   const [showArchived,setShowArchived]=useState(false);
   const [customFolders, setCustomFolders] = useState([]);
   const [text, setText] = useState("");
@@ -344,15 +378,16 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }, []);
 
   const refreshConversations = useCallback(async (preferredId) => {
+    const userId=await chatUserId();
     let list = [], offset = 0, organized = true;
     for (;;) {
       const columns=organized ? "id,titulo,pasta,criado_em,atualizado_em,fixado_em,arquivado_em,excluir_apos" : "id,titulo,pasta,criado_em,atualizado_em";
       let result = await supabase.from("arthur_conversas").select(columns)
-        .order("atualizado_em",{ascending:false}).order("id").range(offset,offset+499);
+        .eq("usuario_id",userId).order("atualizado_em",{ascending:false}).order("id").range(offset,offset+499);
       if (result.error && offset===0 && ["42703","PGRST204"].includes(result.error.code)) {
         organized=false;
         result=await supabase.from("arthur_conversas").select("id,titulo,pasta,criado_em,atualizado_em")
-          .order("atualizado_em",{ascending:false}).order("id").range(0,499);
+          .eq("usuario_id",userId).order("atualizado_em",{ascending:false}).order("id").range(0,499);
       }
       if(result.error) throw result.error;
       list.push(...(result.data||[]));
@@ -373,7 +408,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     if (!selectedId) {
       selectedId = newId();
       const newFolder = lockFolder ? initialFolder : FOLDERS[0];
-      const { error: createError } = await supabase.from("arthur_conversas").insert({ id: selectedId, titulo: "Nova conversa", pasta: newFolder });
+      const { error: createError } = await supabase.from("arthur_conversas").insert({ id: selectedId, usuario_id:userId, titulo: "Nova conversa", pasta: newFolder });
       if (createError) throw createError;
       const created = { id: selectedId, titulo: "Nova conversa", pasta: lockFolder ? initialFolder : FOLDERS[0], criado_em: new Date().toISOString(), atualizado_em: new Date().toISOString() };
       setConversations((old) => [created, ...old]);
@@ -387,27 +422,32 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   useEffect(() => {
     let active = true;
     (async () => {
-      try { await refreshConversations(); }
-      catch (e) {
+      try {
+        await refreshConversations();
+        if (active) setChatLoadFailed(false);
+      } catch (e) {
         if (!active) return;
-        const fallbackId = window.localStorage.getItem(storageKey) || newId();
-        window.localStorage.setItem(storageKey, fallbackId);
-        setConversationId(fallbackId);
-        setHistoryWarning("Para salvar e alternar entre vários chats, execute a migração atual do Arthur no SQL Editor do Supabase.");
+        console.error("Falha ao carregar chats",e?.code || e?.name || "erro");
+        setConversationId("");
+        setChatLoadFailed(true);
+        setHistoryWarning(chatLoadError(e));
       } finally { if (active) setSwitching(false); }
     })();
     return () => { active = false; };
-  }, [refreshConversations]);
+  }, [refreshConversations,chatReload]);
 
   async function createConversation(folderName = lockFolder ? initialFolder : (selectedFolder === ALL_FOLDERS ? FOLDERS[0] : selectedFolder)) {
     if (busy || switching) return;
     setError(""); setHistoryWarning("");
     const id = newId();
     const createdAt = new Date().toISOString();
-    const { error: createError } = await supabase.from("arthur_conversas").insert({ id, titulo: "Nova conversa", pasta: folderName });
-    if (createError) {
-      setHistoryWarning("Não foi possível criar o chat no Supabase. Execute a migração atual do Arthur e tente novamente.");
-      return;
+    try {
+      const userId=await chatUserId();
+      const { error: createError } = await supabase.from("arthur_conversas").insert({ id, usuario_id:userId, titulo: "Nova conversa", pasta: folderName });
+      if (createError) throw createError;
+      setChatLoadFailed(false);
+    } catch(e) {
+      setChatLoadFailed(true); setHistoryWarning(chatLoadError(e)); return;
     }
     setConversations((old) => [{ id, titulo: "Nova conversa", pasta: folderName, criado_em: createdAt, atualizado_em: createdAt }, ...old]);
     setSelectedFolder(folderName); setShowArchived(false);
@@ -517,6 +557,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
 
   async function send() {
+    if (!conversationId) { setHistoryWarning("Abra ou crie um chat antes de enviar."); return; }
     if (listening || transcribing || micStarting) return;
     const prompt = text.trim() || (files.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
     if (!prompt || busy || switching) return;
@@ -562,11 +603,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       if (previewStorageWarning) setHistoryWarning("Não foi possível guardar um anexo para visualização futura. A análise pode continuar.");
 
       const savedUserTurn = await supabase.from("arthur_mensagens").upsert({
-        conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: prompt,
+        usuario_id: userId, conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: prompt,
         anexo: attachments.length ? attachments.map(({ filename, mimeType, storagePath }) => ({ filename, mimeType, storagePath })) : null
       }, { onConflict: "request_id,papel", ignoreDuplicates: true });
       const savedConversation = await supabase.from("arthur_conversas").upsert({
-        id: conversationId, titulo: conversationTitle, pasta: folderName, atualizado_em: new Date().toISOString()
+        id: conversationId, usuario_id: userId, titulo: conversationTitle, pasta: folderName, atualizado_em: new Date().toISOString()
       }, { onConflict: "id" });
       if (savedUserTurn.error || savedConversation.error) {
         setHistoryWarning("Sua mensagem está sendo consultada, mas ainda não consegui salvá-la no histórico. Confira a migração do Supabase.");
@@ -688,7 +729,9 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
             <div className="art-legend"><span className="legend-title">Legenda do parecer</span><span><b className="dot red"></b> Erro crítico · não liberar</span><span><b className="dot yellow"></b> Atenção · confirmar</span><span><b className="dot green"></b> Conferido · corresponde</span></div>
           </div>}
           {artMode && <RegistrosSetor setor="arte" />}
-          {historyWarning && <div className="history-warning">{historyWarning}</div>}
+          {historyWarning && <div className="history-warning" role="alert">{historyWarning}
+            {chatLoadFailed && <button type="button" onClick={()=>{setSwitching(true);setHistoryWarning("");setChatReload(n=>n+1);}}>Tentar novamente</button>}
+          </div>}
           {pendingSyncCount > 0 && <div className="history-warning"><a href={"/configuracoes/importar-historico?pendente=" + encodeURIComponent(conversationId)}>Sincronizar {pendingSyncCount} mensagens novas</a></div>}
           {pinnedResponses.length > 0 && <div className="pinned-responses">
             <strong>📌 Fixadas</strong>{pinnedResponses.map(([id]) => <button key={id} type="button" onClick={() => setJumpRequest(id)}>
@@ -997,5 +1040,6 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     </Shell>
   );
 }
+
 
 
