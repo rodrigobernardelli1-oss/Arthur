@@ -656,6 +656,84 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
     }
     const normalizeAction = v => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
     const rawAction = normalizeAction(message);
+    // Promove apenas pagamentos com valor, data e conta explícitos na fonte documental.
+    // O usuário confirma a criação e a baixa juntas na interface.
+    const lastAssistant=[...history].reverse().find(m=>m.role==="assistant")?.content || "";
+    const affirmative=/^(?:sim|confirmo|pode sim|pode fazer|pode registrar)[.! ]*$/i.test(rawAction)
+      && /(?:registr|lanc|integr|baix)/.test(normalizeAction(lastAssistant))
+      && /(?:pagamento|baixa|financeiro)/.test(normalizeAction(lastAssistant));
+    if (!attachments.length && (affirmative || (/^(?:por favor[, ]+)?(?:registre|registrar|lance|lancar|integre|integrar|baixe|baixar|quero registrar|pode registrar|pode lancar|pode baixar)\b/.test(rawAction)
+      && /pagamento|pago|paga|baixa|quitad|esse|essa/.test(rawAction)))) {
+      const previousQuestion=[...history].reverse().find(m=>m.role==="user")?.content || "";
+      const context=affirmative || /\b(esse|essa|isso|anterior)\b/.test(rawAction) ? previousQuestion+" "+message : message;
+      const stop=new Set("sim confirmo registre registrar lance lancar integre integrar baixe baixar quero pode pagamento pagamentos pago paga baixa quitado esse essa isso anterior financeiro banco dados operacional valor dia foi registrado confira informacao mais recente por favor para pelo pela conta empresa empresas".split(" "));
+      const words=[...new Set((normalizeAction(context).match(/[a-z]{3,}/g)||[]).filter(w=>!stop.has(w)))];
+      const candidates=[];
+      const decodeCell=s=>String(s||"").replace(/<[^>]*>/g," ").replace(/&nbsp;/g," ").replace(/&amp;/g,"&").replace(/\*\*/g,"").trim();
+      const actionKnowledge=context!==message ? await retrieveKnowledge(supabase,folder,context,history) : knowledge;
+      for (const doc of actionKnowledge.rows||[]) {
+        const content=String(doc.conteudo||"");
+        const htmlRows=[...content.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(m=>[...m[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(x=>decodeCell(x[1])));
+        const mdRows=content.split("\n").filter(l=>l.trim().startsWith("|")).map(l=>l.split("|").slice(1,-1).map(decodeCell));
+        for (const cells of [...mdRows,...htmlRows]) {
+          const joined=cells.join(" · "), norm=normalizeAction(joined);
+          const paid=norm.match(/\b(?:pago|paga|quitado|quitada)\s+em\s+(\d{2})\/(\d{2})\/(\d{4})\b/);
+          const bank=norm.match(/\b(?:pela?|no|na|via|por)\s+(cresol\s+(?:pj|pf)|cressol\s+(?:pj|pf)|nubank|infinity|infiniti|caixa|mercado pago)\b/);
+          const money=joined.match(/R\$\s*([\d.]+,\d{2})/);
+          const moneyIndex=cells.findIndex(c=>/R\$\s*[\d.]+,\d{2}/.test(c));
+          if (!paid || !bank || !money || moneyIndex<1 || /\bnao\s+(?:pago|paga|quitado|quitada)\b/.test(norm)) continue;
+          const title=cells[moneyIndex-1].split(/[,·]/)[0].replace(/^[✅🔁\s]+/u,"").trim();
+          if (title.length<3 || /^\d/.test(title) || !words.some(w=>normalizeAction(title).includes(w))) continue;
+          const date=paid[3]+"-"+paid[2]+"-"+paid[1], value=Number(money[1].replace(/\./g,"").replace(",","."));
+          if (!value || Number.isNaN(Date.parse(date+"T12:00:00Z")) || new Date(date+"T12:00:00Z").toISOString().slice(0,10)!==date) continue;
+          const bankName=bank[1].split(" ").map(w=>/^(pj|pf)$/.test(w)?w.toUpperCase():w[0].toUpperCase()+w.slice(1)).join(" ");
+          candidates.push({title,value,date,bank:bankName,source:doc.arquivo_nome||doc.titulo,quote:joined.slice(0,1200)});
+        }
+      }
+      const requestedDate=context.match(/\b(\d{2})\/(\d{2})\/(\d{4})\b/);
+      const matching=candidates.filter(c=>!requestedDate || c.date===requestedDate[3]+"-"+requestedDate[2]+"-"+requestedDate[1]);
+      const unique=[...new Map(matching.map(c=>[[normalizeAction(c.title),c.value,c.date,c.bank].join("|"),c])).values()];
+      if (unique.length>1) {
+        const answer="Encontrei mais de um pagamento documentado. Qual deles deseja integrar?\n"+unique.slice(0,10).map(c=>"• "+c.title+" · "+c.date.split("-").reverse().join("/")+" · "+c.value.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})).join("\n");
+        return json(200,{answer,historySaved:await saveTurn(answer)});
+      }
+      if (unique.length===1) {
+        const c=unique[0], safe=escapeFilter(c.title);
+        const {data:existing,error}=await supabase.from("financeiro_lancamentos")
+          .select("id,tipo,descricao,favorecido,valor,status,atualizado_em").eq("tipo","conta_pagar")
+          .eq("valor",c.value).or("favorecido.ilike.%"+safe+"%,descricao.ilike.%"+safe+"%").limit(20);
+        if (error) {
+          const answer="Encontrei o comprovante na base, mas não consegui verificar duplicidades no financeiro. Nenhuma alteração foi feita.";
+          return json(200,{answer,historySaved:await saveTurn(answer)});
+        }
+        const {data:legacy,error:legacyError}=await supabase.from("contas_pagar").select("id,fornecedor,documento,valor,status")
+          .ilike("fornecedor","%"+safe+"%").eq("valor",c.value).limit(20);
+        if (legacyError && !["42P01","PGRST205"].includes(legacyError.code)) {
+          const answer="Não consegui conferir a lista de contas a pagar. Nenhuma alteração foi feita.";
+          return json(200,{answer,historySaved:await saveTurn(answer)});
+        }
+        if (legacy?.length) {
+          const answer="Há uma conta a pagar de "+c.title+" com o mesmo valor na lista de origem. Confira o documento e a baixa antes de criar outro lançamento.";
+          return json(200,{answer,historySaved:await saveTurn(answer)});
+        }
+        const active=(existing||[]).filter(x=>x.status!=="cancelado");
+        if (active.some(x=>x.status==="pago") || active.length>1) {
+          const answer="Já há lançamento compatível ou mais de um título para "+c.title+". Confira o financeiro antes de integrar para evitar duplicidade.";
+          return json(200,{answer,historySaved:await saveTurn(answer)});
+        }
+        if (active.length===1 && ["aberto","confirmado"].includes(active[0].status)) {
+          const row=active[0];
+          return prepareDirectAction("baixar_financeiro",{registro_id:String(row.id),descricao:row.descricao,
+            valor:c.value,data:c.date,banco:c.bank,versao:row.atualizado_em},"Encontrei o título existente de "+c.title+". Preparei a baixa com base em "+c.source+".");
+        }
+        if (!active.length) return prepareDirectAction("criar_financeiro",{
+          tipo:"conta_pagar",descricao:c.title,favorecido:c.title,valor:c.value,status:"aberto",
+          detalhes:"Pagamento informado na base "+c.source+" · "+c.quote,
+          baixa_documentada:{data:c.date,banco:c.bank,fonte:c.source}
+        },"Encontrei o pagamento documentado de "+c.title+" em "+c.source+". Preparei a inclusão e a baixa no financeiro operacional.");
+      }
+    }
+
     const paymentStart = /^(?:eu )?(?:paguei|quitei|recebi)\b/;
     const previousUser = [...history].reverse().find(m=>m.role==="user")?.content || "";
     const paymentMessage = paymentStart.test(rawAction) ? message
