@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import Shell from "../../components/Shell";
+import PushSettings from "../../components/PushSettings";
 import { supabase } from "../../lib/supabase";
 
 const SECTIONS = [
   ["perfil", "🔐", "Perfil e segurança"],
   ["aparencia", "◐", "Aparência"],
+  ["notificacoes", "🔔", "Notificações"],
   ["conhecimento", "▤", "Base de conhecimento"],
   ["modulos", "⊞", "Módulos"],
   ["sincronizacao", "↻", "Sincronizar dados com o banco"],

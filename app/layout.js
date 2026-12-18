@@ -8,7 +8,7 @@ export const metadata = {
   icons: {
     icon: [{ url: "/arthur-icon.svg", type: "image/svg+xml", sizes: "any" }],
     shortcut: ["/arthur-icon.svg"],
-    apple: [{ url: "/arthur-icon.svg", type: "image/svg+xml", sizes: "any" }]
+    apple: [{ url: "/icons/180", type: "image/png", sizes: "180x180" }]
   }
 };
 export default function RootLayout({ children }) {
