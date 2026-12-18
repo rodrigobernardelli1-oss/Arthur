@@ -1,20 +1,11 @@
+import { listPayables } from "../../../../lib/financial-alerts";
 import { financialNotification } from "../../../../lib/push-format";
 import { adminClient, pushConfig, preferences, sendPush, secretMatches, localDay, addDays, money } from "../../../../lib/push-server";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 export const maxDuration=300;
 async function dueInfo(db,today,days) {
-  const cutoff=addDays(today,days);
-  const base=()=>db.from("financeiro_lancamentos").select("id,descricao,favorecido,valor,vencimento",{count:"exact"})
-    .in("tipo",["conta_pagar","salario","retirada"]).in("status",["aberto","confirmado"]).not("vencimento","is",null);
-  const [over,day,up,coverage]=await Promise.all([
-    base().lt("vencimento",today).order("vencimento").limit(3),
-    base().eq("vencimento",today).order("vencimento").limit(3),
-    days?base().gt("vencimento",today).lte("vencimento",cutoff).order("vencimento").limit(3):Promise.resolve({data:[],count:0}),
-    db.from("financeiro_lancamentos").select("id",{head:true,count:"exact"}).in("tipo",["conta_pagar","salario","retirada"])
-  ]);
-  if ([over,day,up,coverage].some(r=>r.error)) throw new Error("Financial query failed");
-  return {available:coverage.count>0,over:over.count||0,today:day.count||0,up:up.count||0,rows:[...(over.data||[]),...(day.data||[]),...(up.data||[])].slice(0,3)};
+  return listPayables(db,today,addDays(today,days));
 }
 async function balances(db) {
   const [initial,view]=await Promise.all([
@@ -27,6 +18,7 @@ async function balances(db) {
 }
 function payload(p,d,b) {
   const lines=[];
+  if (d.uncertain) lines.push("🔎 "+d.uncertain+" título(s) precisam de conferência");
   if ((p.due || p.daily) && d.available===false) {
     if (p.daily) lines.push("⚠️ Sem contas a pagar registradas para conferir");
   } else if (p.due || p.daily) {
@@ -39,12 +31,12 @@ function payload(p,d,b) {
   if (low.length) lines.push("🟠 "+low.length+" conta(s) com saldo baixo");
   if (!lines.length && !p.daily) return null;
   if (p.showAmounts) {
-    if ((p.due||p.daily) && d.rows.length) lines.push(...d.rows.map(r=>"📄 "+(r.favorecido||r.descricao)+" · "+money(r.valor)));
+    if ((p.due||p.daily) && d.rows.length) lines.push(...d.rows.slice(0,2).map(r=>"📄 "+r.fornecedor+" · "+money(r.valor)+" · "+r.vencimento.split("-").reverse().join("/")));
     if (low.length) lines.push(...low.slice(0,3).map(r=>"🏦 "+r.conta_bancaria+" · "+money(r.saldo)));
     if (p.daily && b.length) lines.push("💰 Saldo registrado: "+money(b.reduce((sum,r)=>sum+Number(r.saldo),0)));
   }
   if (!lines.length) lines.push("Confira a posição financeira de hoje");
-  return financialNotification(lines);
+  return {...financialNotification(lines),url:"/financeiro/alertas"};
 }
 export async function GET(request) {
   if (!secretMatches(request.headers.get("authorization"),process.env.CRON_SECRET))

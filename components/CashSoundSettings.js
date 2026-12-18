@@ -27,7 +27,7 @@ export default function CashSoundSettings() {
         <button type="button" onClick={()=>void preview(id)}>▶ Ouvir som {id}</button>
       </div>)}
     </fieldset>
-    <p className="field-hint">A escolha fica salva neste aparelho. O som personalizado funciona com o Arthur aberto e ativo após uma interação. Com o app fechado, o som depende do sistema do celular.</p>
+    <p className="field-hint">A escolha fica salva neste aparelho. No iPhone, toque em Ouvir para testar o áudio e liberar sua reprodução com o Arthur aberto. Com o app fechado, o iOS controla o som da notificação. Para usar este MP3 em segundo plano seria necessário um app nativo com notificações próprias.</p>
     {message && <p role="status">{message}</p>}
   </div>;
 }
