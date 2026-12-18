@@ -1,4 +1,5 @@
 "use client";
+import { supabase } from "../lib/supabase";
 import { useEffect, useState } from "react";
 import { TEST_SCENARIOS } from "../lib/push-format";
 import { currentSubscription, publicKeyBytes, pushRequest } from "../lib/push-client";
@@ -6,7 +7,7 @@ const initial={due:true,leadDays:1,daily:false,lowBalance:false,threshold:0,show
 export default function PushSettings() {
   const [prefs,setPrefs]=useState(initial),[ready,setReady]=useState(false),[supported,setSupported]=useState(false);
   const [enabled,setEnabled]=useState(false),[busy,setBusy]=useState(true),[notice,setNotice]=useState(""),[permission,setPermission]=useState("default");
-  const [iosBrowser,setIosBrowser]=useState(false);
+  const [iosBrowser,setIosBrowser]=useState(false),[diagnostic,setDiagnostic]=useState(null);
   const [scenario,setScenario]=useState("vencimento");
   const preview=TEST_SCENARIOS.find(s=>s.id===scenario);
   useEffect(()=>{
@@ -16,8 +17,10 @@ export default function PushSettings() {
       const standalone=window.matchMedia("(display-mode: standalone)").matches || navigator.standalone===true;
       const supported=window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
       if (active) {setSupported(supported);setIosBrowser(ios&&!standalone);if ("Notification" in window) setPermission(Notification.permission);}
-      const config=await fetch("/api/push/config",{cache:"no-store"}).then(r=>r.json());
-      if (active) setReady(config.ready);
+      const {data:sessionData}=await supabase.auth.getSession();
+      const token=sessionData?.session?.access_token;
+      const config=await fetch("/api/push/config",{cache:"no-store",headers:token?{Authorization:"Bearer "+token}:{}}).then(r=>r.json());
+      if (active) {setReady(config.ready);setDiagnostic(config.issue?{issue:config.issue,failures:config.failures||[]}:null);}
       if (supported && config.ready) {
         const sub=await currentSubscription();
         if (sub) {
@@ -67,7 +70,7 @@ export default function PushSettings() {
       <h4>Notificações neste aparelho</h4>
       <p className="field-hint">{enabled?"Ativas neste aparelho.":"Desativadas neste aparelho."} Os avisos diários são programados para as 08h de Brasília.</p>
       {iosBrowser && <p className="field-hint">No iPhone ou iPad, adicione o Arthur à Tela de Início pelo Safari e abra o app instalado para ativar.</p>}
-      {!ready && <p className="field-hint">A configuração do servidor ainda está pendente.</p>}
+      {!ready && <p className="field-hint">A configuração do servidor ainda está pendente.{diagnostic&&<> {diagnostic.issue}{diagnostic.failures.length>0&&" · "+diagnostic.failures.map(f=>f.area+" ("+f.code+")").join(", ")}</>}</p>}
       {!supported && <p className="field-hint">Este navegador não oferece notificações push neste contexto. Abra o app instalado em um navegador compatível.</p>}
       {permission==="denied" && <p className="field-hint">A permissão foi bloqueada. Libere notificações nas configurações do aparelho.</p>}
       <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:12}}>
