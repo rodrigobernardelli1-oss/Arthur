@@ -10,6 +10,30 @@ export async function POST(request) {
     if (!user) return reply({error:"Entre novamente no Arthur."},401);
     if (Number(request.headers.get("content-length")||0)>12000) return reply({error:"Solicitação muito grande."},413);
     const body=await request.json();
+    if (body.action==="test_all") {
+      const message=testNotification(body.scenario || "vencimento");
+      if (!message) return reply({error:"Selecione um modelo de teste válido."},400);
+      const db=adminClient(), subscriptions=[];
+      for (let offset=0;;offset+=500) {
+        const {data,error}=await db.from("arthur_push_subscriptions").select("id,subscription")
+          .eq("user_id",user.id).order("id").range(offset,offset+499);
+        if (error) throw error;
+        subscriptions.push(...(data||[]));
+        if ((data||[]).length<500) break;
+        if (subscriptions.length>=5000) return reply({error:"Limite de aparelhos excedido."},503);
+      }
+      let sent=0,failed=0;
+      for (let i=0;i<subscriptions.length;i+=10) {
+        await Promise.all(subscriptions.slice(i,i+10).map(async row=>{
+          try { await sendPush(row.subscription,message); sent++; }
+          catch(e) {
+            failed++;
+            if ([404,410].includes(e?.statusCode)) await db.from("arthur_push_subscriptions").delete().eq("id",row.id).eq("user_id",user.id);
+          }
+        }));
+      }
+      return reply({sent,failed,total:subscriptions.length});
+    }
     const sub=body.subscription;
     if (!validSubscription(sub)) return reply({error:"A inscrição deste aparelho é inválida."},400);
     const db=adminClient(), table="arthur_push_subscriptions";
