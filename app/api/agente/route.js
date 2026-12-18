@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { createHash } from "node:crypto";
-import { knowledgeTerms, retrieveKnowledge } from "../../../lib/knowledge-retrieval";
+import { knowledgeTerms, retrieveKnowledge, documentDate } from "../../../lib/knowledge-retrieval";
 
 export const runtime = "nodejs";
 // Vercel Hobby com Fluid Compute permite até 300 s por função. Isso dá espaço
@@ -332,12 +332,12 @@ async function latestReport(supabase, folder, userId, message, onProgress) {
   const errors = [];
   const { data: docs, error: docError } = await supabase.from("arthur_base_conhecimento")
     .select("titulo,arquivo_nome,conteudo,criado_em").eq("empresa_id", "MEGA_SUL").eq("ativo", true)
-    .eq("modulo", folder).or("titulo.ilike.%relat%,arquivo_nome.ilike.%relat%")
+    .eq("modulo", folder).or("titulo.ilike.%relat%,arquivo_nome.ilike.%relat%,titulo.ilike.%atualiz%,arquivo_nome.ilike.%atualiz%")
     .order("criado_em", { ascending: false }).limit(15);
   if (docError) errors.push("base de conhecimento");
   for (const doc of docs || []) if (String(doc.conteudo || "").trim()) candidates.push({
     title: doc.titulo || doc.arquivo_nome || "Relatório", text: doc.conteudo,
-    date: doc.criado_em, source: "Base de conhecimento"
+    date: documentDate(doc), imported: doc.criado_em, source: "Base de conhecimento"
   });
   const { data: chats, error: chatError } = await supabase.from("arthur_conversas")
     .select("id").eq("usuario_id", userId).eq("pasta", folder).order("atualizado_em", { ascending: false }).limit(100);
@@ -356,10 +356,10 @@ async function latestReport(supabase, folder, userId, message, onProgress) {
       candidates.push({ title: "Relatório salvo na conversa", text: body, date: m.criado_em, source: "Histórico do Arthur" });
     }
   }
-  candidates.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  candidates.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.imported || "").localeCompare(String(a.imported || "")));
   const selected = candidates[0];
   if (!selected) return { answer: "", errors };
-  const stamp = selected.date ? new Date(selected.date) : null;
+  const stamp = selected.date ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(selected.date) ? selected.date + "T12:00:00Z" : selected.date) : null;
   const valid = stamp && !Number.isNaN(stamp.getTime());
   const localDay = valid ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(stamp).reduce((o, p) => (o[p.type] = p.value, o), {}) : null;
   const isoDay = localDay ? localDay.year + "-" + localDay.month + "-" + localDay.day : "";
@@ -369,7 +369,7 @@ async function latestReport(supabase, folder, userId, message, onProgress) {
   const body = String(selected.text);
   return { isToday: isoDay === today, answer: note + "\n\n**" + selected.title + "**\n" + body.slice(0, 18000) +
     (body.length > 18000 ? "\n\nO conteúdo foi limitado nesta resposta. Abra o registro original para ver o restante." : "") +
-    "\n\nFonte: " + selected.source + " · salvo em " + dateLabel + (errors.length ? "\nConsulta parcial. Não consegui verificar " + errors.join(" e ") + "." : "") };
+    "\n\nFonte: " + selected.source + " · data de referência " + dateLabel + (errors.length ? "\nConsulta parcial. Não consegui verificar " + errors.join(" e ") + "." : "") };
 }
 
 async function handleAgent(request, onProgress = () => {}) {
@@ -638,6 +638,127 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
         }
       }
       return !error && !conversationError && !artError;
+    }
+
+    // Operações simples continuam disponíveis mesmo quando os modelos estão indisponíveis.
+    // Toda alteração passa pelo RPC de confirmação já usado pelos módulos.
+    async function prepareDirectAction(action, data, explanation) {
+      const id = stableUuid(authData.user.id + ":" + requestId + ":" + JSON.stringify([action,data]));
+      const summary = [action,data.setor,data.descricao,data.referencia,data.valor,data.data,data.banco].filter(Boolean).join(" · ");
+      const {error} = await supabase.from("arthur_acoes_pendentes").insert({
+        id,usuario_id:authData.user.id,request_id:requestId,acao:action,dados:data,resumo:summary
+      });
+      const answer = error && error.code !== "23505"
+        ? "Não consegui preparar a alteração no banco. Confira a migração de ações no Supabase. Nenhum lançamento foi alterado."
+        : explanation + "\n\nConfira os dados na confirmação abaixo. O módulo será atualizado somente depois de confirmar.";
+      const historySaved = await saveTurn(answer);
+      return json(200,{answer,historySaved});
+    }
+    const normalizeAction = v => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+    const rawAction = normalizeAction(message);
+    const paymentStart = /^(?:eu )?(?:paguei|quitei|recebi)\b/;
+    const previousUser = [...history].reverse().find(m=>m.role==="user")?.content || "";
+    const paymentMessage = paymentStart.test(rawAction) ? message
+      : paymentStart.test(normalizeAction(previousUser)) && /^(?:foi |pela? |no |na |via )?(?:nubank|cresol|cressol|infinity|infiniti|caixa|mercado pago|dinheiro|cheque)\b/i.test(rawAction)
+        ? previousUser + " " + message : "";
+    if (!attachments.length && paymentMessage) {
+      const normalized=normalizeAction(paymentMessage);
+      const bankMatch=normalized.match(/\b(cresol|cressol|nubank|infinity|infiniti|caixa|mercado pago|dinheiro|cheque)\b(?:\s+(pj|pf))?/);
+      const bank=bankMatch ? [bankMatch[1],bankMatch[2]].filter(Boolean).join(" ").replace(/\b\w/g,c=>c.toUpperCase()) : "";
+      const dateMatch=normalized.match(/\b(\d{2})\/(\d{2})(?:\/(\d{4}))?\b/);
+      const now=todaySaoPaulo();
+      const yesterday=new Date(now+"T12:00:00Z"); yesterday.setUTCDate(yesterday.getUTCDate()-1);
+      const date=dateMatch ? (dateMatch[3]||now.slice(0,4))+"-"+dateMatch[2]+"-"+dateMatch[1]
+        : /\bhoje\b/.test(normalized) ? now : /\bontem\b/.test(normalized) ? yesterday.toISOString().slice(0,10) : "";
+      const valueMatch=normalized.match(/r\$\s*([\d.]+(?:,\d{2})?)/);
+      const value=valueMatch ? Number(valueMatch[1].replace(/\./g,"").replace(",",".")) : 0;
+      let term=paymentMessage.replace(/^(?:eu )?(?:paguei|quitei|recebi)\s*/i,"")
+        .replace(/(?:r\$\s*[\d.,]+|\b(?:hoje|ontem|via|pelo|pela|no|na|em|pix|dinheiro|cheque|nubank|cresol|cressol|infinity|infiniti|caixa|mercado pago|pj|pf)\b|\b\d{2}\/\d{2}(?:\/\d{4})?\b)/gi," ")
+        .replace(/[,.!?]/g," ").replace(/\s+/g," ").trim();
+      if (term.length < 3) {
+        const answer="Qual é o fornecedor ou cliente desse movimento?";
+        return json(200,{answer,historySaved:await saveTurn(answer)});
+      }
+      const safe=escapeFilter(term);
+      const {data: matches,error: lookupError}=await supabase.from("financeiro_lancamentos")
+        .select("id,tipo,descricao,favorecido,documento,valor,status,atualizado_em")
+        .or("favorecido.ilike.%"+safe+"%,descricao.ilike.%"+safe+"%").limit(30);
+      const relevant=(matches||[]).filter(x=>/recebi/i.test(normalized) ? x.tipo==="conta_receber" : ["conta_pagar","salario","retirada"].includes(x.tipo));
+      const open=relevant.filter(x=>["aberto","confirmado"].includes(x.status));
+      const exact=value ? open.filter(x=>Number(x.valor)===value) : open;
+      let answer;
+      if (lookupError) answer="Não consegui consultar os lançamentos atuais. Nenhuma baixa foi feita. Confira a conexão do financeiro.";
+      else if (!open.length && relevant.length) answer="Encontrei registros de "+term+", mas nenhum está aberto. Confira o histórico antes de criar outra baixa.";
+      else if (!exact.length) answer="Não encontrei um título atual compatível para "+term+". Informe documento, valor e vencimento para conferir antes de cadastrar.";
+      else if (exact.length>1) answer="Encontrei mais de um título para "+term+":\n"+exact.map(x=>"• "+x.id+" · "+x.descricao+" · "+Number(x.valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})).join("\n")+"\nQual título foi movimentado?";
+      else if (!bank || !date) answer="Encontrei "+exact[0].descricao+" · "+Number(exact[0].valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})+". Informe "+[!bank?"o banco/conta":"",!date?"a data efetiva":""] .filter(Boolean).join(" e ")+" para preparar a baixa.";
+      else {
+        const row=exact[0];
+        return prepareDirectAction("baixar_financeiro",{registro_id:String(row.id),descricao:row.descricao,
+          valor:Number(row.valor),data:date,banco:bank,versao:row.atualizado_em},"Encontrei "+row.descricao+" e preparei a baixa de "+Number(row.valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})+".");
+      }
+      return json(200,{answer,historySaved:await saveTurn(answer)});
+    }
+
+    // Lançamentos explícitos são preparados no banco e exigem confirmação.
+    const newFinance = rawAction.match(/^(?:registrar|lancar|adicionar|cadastrar)\s+(?:uma?\s+)?conta\s+(a pagar|a receber)\b/);
+    if (!attachments.length && newFinance) {
+      const valueMatch=message.match(/R\$\s*([\d.]+(?:,\d{2})?)/i);
+      const value=valueMatch ? Number(valueMatch[1].replace(/\./g,"").replace(",",".")) : 0;
+      const dateMatch=message.match(/\b(\d{2})\/(\d{2})\/(\d{4})\b/);
+      const due=dateMatch ? dateMatch[3]+"-"+dateMatch[2]+"-"+dateMatch[1] : "";
+      const validDate=due && !Number.isNaN(Date.parse(due+"T12:00:00Z")) && new Date(due+"T12:00:00Z").toISOString().slice(0,10)===due;
+      const party=message.match(/(?:para|favorecido|fornecedor|cliente)\s*[:–-]?\s*(.+?)(?=\s+(?:no valor|valor|R\$|vencimento|vence|em|dia)\b|\s+R\$|$)/i)?.[1]?.trim() || "";
+      if (!value || !validDate || !party) {
+        const answer="Para preparar a conta, informe o fornecedor ou cliente, o valor em reais e o vencimento em DD/MM/AAAA.";
+        return json(200,{answer,historySaved:await saveTurn(answer)});
+      }
+      const tipo=newFinance[1]==="a pagar"?"conta_pagar":"conta_receber";
+      return prepareDirectAction("criar_financeiro",{tipo,descricao:"Conta "+newFinance[1]+" · "+party,
+        favorecido:party,valor:value,vencimento:due,status:"aberto"},"Preparei a conta "+newFinance[1]+" de "+party+" no valor de "+value.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})+".");
+    }
+
+    // Registros de outros setores são exibidos nas respectivas páginas.
+    const sectorMatch = rawAction.match(/^(?:registrar|lancar|adicionar|anotar|atualizar)\s+(?:em\s+)?(?:producao|os|logistica|frete|veiculo|compras|estoque|comercial|auditoria|arte)\b/);
+    if (!attachments.length && sectorMatch) {
+      const word=sectorMatch[0].split(/\s+/).at(-1);
+      const setor=["producao","os"].includes(word)?"producao":["logistica","frete","veiculo"].includes(word)?"logistica":
+        ["compras","estoque"].includes(word)?"compras":word;
+      const reference=message.match(/\b(?:OS|placa|ref(?:er[eê]ncia)?)\s*[:#-]?\s*([a-z0-9-]{3,30})\b/i)?.[1];
+      if (!reference) {
+        const answer="Qual é a referência do registro de "+setor+" (OS, documento, placa ou identificação)? Envie também a descrição e a data, se houver.";
+        return json(200,{answer,historySaved:await saveTurn(answer)});
+      }
+      const isUpdate=/^atualizar\b/.test(rawAction);
+      const {data: existing,error}=await supabase.from("arthur_registros_operacionais")
+        .select("id,referencia,descricao,status,data_referencia,detalhes,atualizado_em")
+        .eq("setor",setor).eq("referencia",reference).limit(3);
+      if (error || (existing||[]).length>1 || (isUpdate && !existing?.length)) {
+        const answer="Não consegui identificar um único registro atual para "+reference+". Confira a referência antes de alterar.";
+        return json(200,{answer,historySaved:await saveTurn(answer)});
+      }
+      const row=existing?.[0];
+      if (row && !isUpdate) {
+        const answer="Já existe um registro para "+reference+": "+row.descricao+". Deseja atualizar esse registro? Informe o que mudou.";
+        return json(200,{answer,historySaved:await saveTurn(answer)});
+      }
+      return prepareDirectAction(isUpdate?"atualizar_setor":"registrar_setor",{
+        setor,referencia:reference,descricao:(row?.descricao||message).slice(0,500),detalhes:[row?.detalhes,message].filter(Boolean).join("\n").slice(0,3000),
+        ...(row ? {registro_id:row.id,versao:row.atualizado_em,status:row.status||"",data:row.data_referencia||""} : {})
+      },"Preparei o registro de "+setor+" para "+reference+".");
+    }
+
+    // Uma pergunta que cita um arquivo específico pode ser respondida com seu trecho
+    // documental mesmo quando os provedores de IA estiverem indisponíveis.
+    const namedFile = message.match(/[\p{L}\p{N}_.-]+\.(?:md|txt|csv|json)/iu)?.[0];
+    if (!attachments.length && namedFile && /^(?:no arquivo|na fonte|segundo o arquivo|qual|quais|quando|quanto)\b/i.test(message)) {
+      const selected=(knowledge.rows||[]).find(row=>normalizeAction(row.arquivo_nome)===normalizeAction(namedFile) ||
+        normalizeAction(row.titulo).includes(normalizeAction(namedFile)));
+      if (selected) {
+        const answer="**Fonte: "+selected.titulo+" · "+(selected.arquivo_nome||namedFile)+"**\n\n"+
+          "Trecho encontrado na base de conhecimento, para conferência.\n\n"+selected.excerpt;
+        return json(200,{answer,historySaved:await saveTurn(answer)});
+      }
     }
 
     // Perguntas diretas de vencimento não precisam aguardar um modelo.
@@ -929,6 +1050,13 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
         const answer = "Não foi possível concluir a análise dos anexos porque os serviços de IA estão indisponíveis. Os arquivos continuam na conversa quando o armazenamento foi confirmado. Tente novamente mais tarde. Nenhum parecer foi liberado.";
         const historySaved = await saveTurn(answer, { skipArt: true });
         return json(200, { answer, historySaved, partial: true });
+      }
+      const relevant=(knowledge.rows||[]).filter(row=>row.score>=8).slice(0,3);
+      if (relevant.length && knowledge.terms.length) {
+        const answer="Encontrei estes trechos na base de conhecimento. Confira a data de cada fonte antes de tratá-los como posição atual.\n\n"+
+          relevant.map(row=>"**"+row.titulo+"** · "+(row.document_date||"data-base não informada")+"\n"+row.excerpt).join("\n\n")+
+          "\n\nNenhum lançamento foi alterado.";
+        return json(200,{answer,historySaved:await saveTurn(answer),partial:true});
       }
       onProgress("Consultando os dados salvos diretamente…");
       const normalized = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
