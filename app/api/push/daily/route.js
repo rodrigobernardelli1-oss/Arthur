@@ -1,3 +1,4 @@
+import { financialNotification } from "../../../../lib/push-format";
 import { adminClient, pushConfig, preferences, sendPush, secretMatches, localDay, addDays, money } from "../../../../lib/push-server";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
@@ -26,21 +27,21 @@ async function balances(db) {
 function payload(p,d,b) {
   const lines=[];
   if (p.due || p.daily) {
-    if (d.over) lines.push(d.over+" vencida(s)");
-    if (d.today) lines.push(d.today+" vence(m) hoje");
-    if (p.due && d.up) lines.push(d.up+" a vencer nos próximos "+p.leadDays+" dia(s)");
-    if (p.daily && !d.over && !d.today) lines.push("Nenhuma conta vencida ou com vencimento hoje");
+    if (d.over) lines.push("🔴 "+d.over+" conta(s) vencida(s)");
+    if (d.today) lines.push("🟡 "+d.today+" conta(s) vence(m) hoje");
+    if (p.due && d.up) lines.push("📅 "+d.up+" a vencer nos próximos "+p.leadDays+" dia(s)");
+    if (p.daily && !d.over && !d.today) lines.push("✅ Nenhuma conta vencida ou com vencimento hoje");
   }
   const low=p.lowBalance?b.filter(r=>Number(r.saldo)<=p.threshold):[];
-  if (low.length) lines.push(low.length+" conta(s) com saldo baixo");
+  if (low.length) lines.push("🟠 "+low.length+" conta(s) com saldo baixo");
   if (!lines.length && !p.daily) return null;
   if (p.showAmounts) {
-    if ((p.due||p.daily) && d.rows.length) lines.push(...d.rows.map(r=>(r.favorecido||r.descricao)+" · "+money(r.valor)));
-    if (low.length) lines.push(...low.slice(0,3).map(r=>r.conta_bancaria+" · "+money(r.saldo)));
-    if (p.daily && b.length) lines.push("Saldo registrado: "+money(b.reduce((sum,r)=>sum+Number(r.saldo),0)));
+    if ((p.due||p.daily) && d.rows.length) lines.push(...d.rows.map(r=>"📄 "+(r.favorecido||r.descricao)+" · "+money(r.valor)));
+    if (low.length) lines.push(...low.slice(0,3).map(r=>"🏦 "+r.conta_bancaria+" · "+money(r.saldo)));
+    if (p.daily && b.length) lines.push("💰 Saldo registrado: "+money(b.reduce((sum,r)=>sum+Number(r.saldo),0)));
   }
   if (!lines.length) lines.push("Confira a posição financeira de hoje");
-  return {title:"Arthur · Financeiro",body:lines.join(" · ").slice(0,230),url:"/financeiro"};
+  return financialNotification(lines);
 }
 export async function GET(request) {
   if (!secretMatches(request.headers.get("authorization"),process.env.CRON_SECRET))
