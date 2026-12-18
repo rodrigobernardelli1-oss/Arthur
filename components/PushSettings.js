@@ -1,4 +1,5 @@
 "use client";
+import CashSoundSettings from "./CashSoundSettings";
 import { supabase } from "../lib/supabase";
 import { useEffect, useState } from "react";
 import { TEST_SCENARIOS } from "../lib/push-format";
@@ -122,6 +123,7 @@ export default function PushSettings() {
       </div>
       {enabled && <button type="button" className="primary-button" disabled={busy} style={{marginTop:14}} onClick={()=>action("save")}>Salvar preferências</button>}
     </div>
+    <CashSoundSettings />
     {notice && <p role="status" className="field-hint">{notice}</p>}
   </div>;
 }

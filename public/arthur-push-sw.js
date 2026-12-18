@@ -4,10 +4,15 @@ self.addEventListener("push",event=>{
   let data={};
   try { data=event.data?.json()||{}; } catch {}
   const url=["/financeiro","/configuracoes"].includes(data.url)?data.url:"/financeiro";
-  event.waitUntil(self.registration.showNotification(String(data.title||"Arthur").slice(0,80),{
+  event.waitUntil((async()=>{
+    const windows=await self.clients.matchAll({type:"window",includeUncontrolled:true});
+    const active=windows.find(c=>c.focused && new URL(c.url).origin===self.location.origin);
+    if (active) active.postMessage({type:"ARTHUR_PUSH_SOUND"});
+    await self.registration.showNotification(String(data.title||"Arthur").slice(0,80),{
     body:String(data.body||"Há um aviso para conferir.").slice(0,240),
     icon:"/icons/192",badge:"/icons/192",data:{url},tag:"arthur-financeiro"
-  }));
+    });
+  })());
 });
 self.addEventListener("notificationclick",event=>{
   event.notification.close();

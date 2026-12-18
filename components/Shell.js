@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { supabase } from "../lib/supabase";
 import { removePushOnLogout } from "../lib/push-client";
+import PushSoundListener from "./PushSoundListener";
 import { runSavedSync } from "../lib/sector-sync-store";
 export const MODULOS = [
   ["financeiro", "💲 Financeiro"], ["producao", "🏭 Produção e OS"], ["logistica", "🚚 Logística e Veículos"],
@@ -25,6 +26,7 @@ export default function Shell({ titulo, sub, children, mobileCompact = false }) 
   if (!ok) return <div className="main">Carregando…</div>;
   return (
     <div className={"shell " + (mobileCompact ? "mobile-chat-shell" : "")}>
+      <PushSoundListener />
       <nav className="menu">
         <h1>Arthur 3.0</h1>
         {MODULOS.map(([k, n]) => (<a key={k} href={"/" + k} className={path === "/" + k ? "on" : ""}>{n}</a>))}
