@@ -1,5 +1,5 @@
-import { supabase } from "../lib/supabase";
 "use client";
+import { supabase } from "../lib/supabase";
 import { useEffect, useState } from "react";
 import { TEST_SCENARIOS } from "../lib/push-format";
 import { currentSubscription, publicKeyBytes, pushRequest } from "../lib/push-client";
