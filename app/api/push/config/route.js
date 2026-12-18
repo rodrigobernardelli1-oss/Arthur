@@ -15,7 +15,8 @@ export async function GET() {
         db.from("financeiro_lancamentos").select("id",{head:true}).limit(1),
         db.from("v_arthur_saldo_caixa").select("saldo",{head:true}).limit(1)
       ]);
-      ready=checks.every(result=>!result.error);
+      failures=checks.flatMap((result,i)=>result.error?[{area:["inscricoes","entregas","financeiro","saldo"][i],code:String(result.error.code||"conexao").slice(0,30)}]:[]);
+      ready=failures.length===0;
     } catch { ready=false; }
   }
   return Response.json({ready,publicKey:ready?process.env.VAPID_PUBLIC_KEY:null},
