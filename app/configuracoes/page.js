@@ -209,6 +209,7 @@ export default function Configuracoes() {
           {error ? <div className="settings-alert error">{error}</div> : null}
           {loading ? <div className="settings-empty">Carregando configurações…</div> : null}
 
+          {!loading && section === "notificacoes" ? <PushSettings /> : null}
           {!loading && section === "perfil" ? <div className="settings-section">
             <div className="section-heading"><span className="section-symbol">01</span><div><h3>Perfil e segurança</h3><p>Gerencie o acesso à sua conta.</p></div></div>
             <div className="settings-card">
