@@ -14,18 +14,8 @@ function chatLoadError(error) {
   const code=String(error?.code || error?.status || "");
   const message=String(error?.message || "");
   if (["401","403","PGRST301","PGRST303"].includes(code) || /jwt|session|sessão|refresh token/i.test(message))
-    return "Sua sessão do Supabase expirou. Saia e entre novamente no Arthur.";
-  if (code==="42501" || /row.level security|permission denied/i.test(message))
-    return "O Supabase negou acesso aos chats. Confira as políticas RLS e a sessão do usuário. Código 42501.";
-  if (["42P01","PGRST205"].includes(code))
-    return "Uma tabela de conversas não está disponível neste projeto Supabase. Confira a migração de persistência do Arthur.";
-  if (["42703","PGRST204"].includes(code))
-    return "O esquema de conversas está incompleto. Confira as migrações de persistência e organização no Supabase.";
-  if (code==="23502")
-    return "O banco recusou um campo obrigatório da conversa. Confira a migração de persistência do Arthur. Código 23502.";
-  if (/fetch|network|failed to load/i.test(message))
-    return "Não foi possível conectar ao Supabase. Confira a conexão e tente novamente.";
-  return "Não foi possível carregar seus chats." + (code ? " Código " + code + "." : " Confira a sessão e tente novamente.");
+    return "Sua sessão expirou. Entre novamente no Arthur.";
+  return "Não foi possível carregar suas conversas agora. Tente novamente.";
 }
 
 async function chatUserId() {
@@ -180,7 +170,7 @@ function readableProgress(value) {
   if (/conferindo sua sessão/i.test(message)) return "Preparando a consulta";
   if (/buscando memórias relacionadas/i.test(message)) return "Buscando informações relacionadas";
   if (/consultando o modelo de ia/i.test(message)) return "Preparando a análise";
-  if (/openai|gemini|provedor alternativo|próximo provedor|modelo principal|modelo.*ocupado|alta demanda|temporariamente indisponível/i.test(message)) return "Ajustando a rota de análise e tentando uma alternativa";
+  if (/openai|gemini|provedor alternativo|próximo provedor|modelo principal|modelo.*ocupado|alta demanda|temporariamente indisponível/i.test(message)) return "Organizando a resposta";
   if (/conferindo os registros encontrados/i.test(message)) return "Conferindo os dados encontrados";
   if (/salvando esta conversa/i.test(message)) return "Salvando esta conversa";
   if (/salvando o parecer/i.test(message)) return "Salvando o parecer no histórico";
@@ -188,9 +178,8 @@ function readableProgress(value) {
   return message || "Organizando a resposta";
 }
 function artworkDisplayContent(content) {
-  if (/to use free ai gateway credit|add a credit card/i.test(String(content || ""))) {
-    return "Esta tentativa foi encaminhada ao provedor reserva da Vercel, que está pedindo cartão e créditos. Nenhum parecer foi gerado. O Arthur agora prioriza os modelos Gemini configurados; envie a arte novamente para refazer a conferência.";
-  }
+  if (/to use free ai gateway credit|add a credit card|provedor reserva|serviços de IA estão indisponíveis/i.test(String(content||"")))
+    return "Não consegui concluir a conferência nesta tentativa. Nenhum parecer foi liberado. Tente novamente.";
   return content;
 }
 export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "" }) {
