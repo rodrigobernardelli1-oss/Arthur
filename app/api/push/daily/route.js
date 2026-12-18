@@ -7,13 +7,14 @@ async function dueInfo(db,today,days) {
   const cutoff=addDays(today,days);
   const base=()=>db.from("financeiro_lancamentos").select("id,descricao,favorecido,valor,vencimento",{count:"exact"})
     .in("tipo",["conta_pagar","salario","retirada"]).in("status",["aberto","confirmado"]).not("vencimento","is",null);
-  const [over,day,up]=await Promise.all([
+  const [over,day,up,coverage]=await Promise.all([
     base().lt("vencimento",today).order("vencimento").limit(3),
     base().eq("vencimento",today).order("vencimento").limit(3),
-    days?base().gt("vencimento",today).lte("vencimento",cutoff).order("vencimento").limit(3):Promise.resolve({data:[],count:0})
+    days?base().gt("vencimento",today).lte("vencimento",cutoff).order("vencimento").limit(3):Promise.resolve({data:[],count:0}),
+    db.from("financeiro_lancamentos").select("id",{head:true,count:"exact"}).in("tipo",["conta_pagar","salario","retirada"])
   ]);
-  if ([over,day,up].some(r=>r.error)) throw new Error("Financial query failed");
-  return {over:over.count||0,today:day.count||0,up:up.count||0,rows:[...(over.data||[]),...(day.data||[]),...(up.data||[])].slice(0,3)};
+  if ([over,day,up,coverage].some(r=>r.error)) throw new Error("Financial query failed");
+  return {available:coverage.count>0,over:over.count||0,today:day.count||0,up:up.count||0,rows:[...(over.data||[]),...(day.data||[]),...(up.data||[])].slice(0,3)};
 }
 async function balances(db) {
   const [initial,view]=await Promise.all([
@@ -26,7 +27,9 @@ async function balances(db) {
 }
 function payload(p,d,b) {
   const lines=[];
-  if (p.due || p.daily) {
+  if ((p.due || p.daily) && d.available===false) {
+    if (p.daily) lines.push("⚠️ Sem contas a pagar registradas para conferir");
+  } else if (p.due || p.daily) {
     if (d.over) lines.push("🔴 "+d.over+" conta(s) vencida(s)");
     if (d.today) lines.push("🟡 "+d.today+" conta(s) vence(m) hoje");
     if (p.due && d.up) lines.push("📅 "+d.up+" a vencer nos próximos "+p.leadDays+" dia(s)");
