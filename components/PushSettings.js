@@ -2,7 +2,7 @@
 import { supabase } from "../lib/supabase";
 import { useEffect, useState } from "react";
 import { TEST_SCENARIOS } from "../lib/push-format";
-import { currentSubscription, publicKeyBytes, pushRequest } from "../lib/push-client";
+import { currentSubscription, publicKeyBytes, pushRequest, broadcastPushTest } from "../lib/push-client";
 const initial={due:true,leadDays:1,daily:false,lowBalance:false,threshold:0,showAmounts:false};
 export default function PushSettings() {
   const [prefs,setPrefs]=useState(initial),[ready,setReady]=useState(false),[supported,setSupported]=useState(false);
@@ -50,6 +50,14 @@ export default function PushSettings() {
     } catch(e) {setNotice(e.message||"Não foi possível ativar as notificações.");}
     finally {setBusy(false);}
   }
+  async function testAll() {
+    setBusy(true);setNotice("");
+    try {
+      const {sent,failed,total}=await broadcastPushTest(scenario);
+      setNotice(total ? "Teste enviado a "+sent+" de "+total+" aparelho(s) vinculado(s). Falhas: "+failed+"." : "Nenhum aparelho vinculado à sua conta. Ative as notificações em cada aparelho.");
+    } catch(e) {setNotice(e.message||"Não foi possível enviar o teste.");}
+    finally {setBusy(false);}
+  }
   async function action(kind) {
     setBusy(true);setNotice("");
     try {
@@ -82,7 +90,7 @@ export default function PushSettings() {
     </div>
     <div className="settings-card">
       <h4>🧪 Testar disparo</h4>
-      <p className="field-hint">Escolha um modelo para visualizar e enviar ao aparelho conectado. Os dados do teste são fictícios.</p>
+      <p className="field-hint">Escolha um modelo para enviar a todos os aparelhos vinculados à sua conta. Os dados do teste são fictícios.</p>
       <label style={{display:"grid",gap:6,marginTop:12}}>Modelo de notificação
         <select value={scenario} onChange={e=>setScenario(e.target.value)}>
           {TEST_SCENARIOS.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
@@ -95,8 +103,8 @@ export default function PushSettings() {
           <span>{label}</span><strong>{value}</strong>
         </div>)}
       </div>
-      <button type="button" className="primary-button" style={{marginTop:12}} disabled={busy||!enabled} onClick={()=>action("test")}>🔔 Enviar notificação de teste</button>
-      {!enabled && <p className="field-hint">Ative as notificações neste aparelho para enviar o teste.</p>}
+      <button type="button" className="primary-button" style={{marginTop:12}} disabled={busy||!ready} onClick={testAll}>🔔 Enviar teste a todos os aparelhos</button>
+      {!enabled && <p className="field-hint">Ative as notificações em cada aparelho que deseja incluir.</p>}
       <small className="field-hint">O destaque em negrito aparece nesta prévia. O celular controla a fonte da notificação.</small>
     </div>
     <div className="settings-card">
