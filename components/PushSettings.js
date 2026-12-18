@@ -1,11 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
+import { TEST_SCENARIOS } from "../lib/push-format";
 import { currentSubscription, publicKeyBytes, pushRequest } from "../lib/push-client";
 const initial={due:true,leadDays:1,daily:false,lowBalance:false,threshold:0,showAmounts:false};
 export default function PushSettings() {
   const [prefs,setPrefs]=useState(initial),[ready,setReady]=useState(false),[supported,setSupported]=useState(false);
   const [enabled,setEnabled]=useState(false),[busy,setBusy]=useState(true),[notice,setNotice]=useState(""),[permission,setPermission]=useState("default");
   const [iosBrowser,setIosBrowser]=useState(false);
+  const [scenario,setScenario]=useState("vencimento");
+  const preview=TEST_SCENARIOS.find(s=>s.id===scenario);
   useEffect(()=>{
     let active=true;
     (async()=>{
@@ -52,8 +55,8 @@ export default function PushSettings() {
       if (kind==="remove") {
         await pushRequest("remove",sub);await sub.unsubscribe();setEnabled(false);setNotice("Notificações desativadas neste aparelho.");
       } else {
-        await pushRequest(kind,sub,prefs);
-        setNotice(kind==="test"?"Notificação de teste enviada ao serviço de entrega.":"Preferências salvas.");
+        await pushRequest(kind,sub,prefs,kind==="test"?scenario:undefined);
+        setNotice(kind==="test"?"Teste aceito pelo serviço de entrega. Confira a notificação no aparelho.":"Preferências salvas.");
       }
     } catch(e) {setNotice(e.message||"Não foi possível concluir a operação.");}
     finally {setBusy(false);}
@@ -69,10 +72,29 @@ export default function PushSettings() {
       {permission==="denied" && <p className="field-hint">A permissão foi bloqueada. Libere notificações nas configurações do aparelho.</p>}
       <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:12}}>
         {!enabled ? <button type="button" className="primary-button" disabled={busy||!ready||!supported||iosBrowser||permission==="denied"} onClick={enable}>Ativar notificações</button> : <>
-          <button type="button" className="primary-button" disabled={busy} onClick={()=>action("test")}>Enviar teste</button>
+          
           <button type="button" disabled={busy} onClick={()=>action("remove")}>Desativar neste aparelho</button>
         </>}
       </div>
+    </div>
+    <div className="settings-card">
+      <h4>🧪 Testar disparo</h4>
+      <p className="field-hint">Escolha um modelo para visualizar e enviar ao aparelho conectado. Os dados do teste são fictícios.</p>
+      <label style={{display:"grid",gap:6,marginTop:12}}>Modelo de notificação
+        <select value={scenario} onChange={e=>setScenario(e.target.value)}>
+          {TEST_SCENARIOS.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
+        </select>
+      </label>
+      <div aria-label="Prévia da notificação" style={{marginTop:12,padding:14,border:"1px solid var(--border)",borderRadius:14,background:"var(--panel-soft)"}}>
+        <small style={{color:"var(--muted)"}}>PRÉVIA · DADOS DE EXEMPLO</small>
+        <div style={{marginTop:6,fontWeight:650}}>{preview.title}</div>
+        {preview.rows.map(([label,value])=><div key={label} style={{display:"flex",justifyContent:"space-between",gap:12,marginTop:5}}>
+          <span>{label}</span><strong>{value}</strong>
+        </div>)}
+      </div>
+      <button type="button" className="primary-button" style={{marginTop:12}} disabled={busy||!enabled} onClick={()=>action("test")}>🔔 Enviar notificação de teste</button>
+      {!enabled && <p className="field-hint">Ative as notificações neste aparelho para enviar o teste.</p>}
+      <small className="field-hint">O destaque em negrito aparece nesta prévia. O celular controla a fonte da notificação.</small>
     </div>
     <div className="settings-card">
       <h4>Tipos de alerta</h4>
