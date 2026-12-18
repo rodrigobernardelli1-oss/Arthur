@@ -3,11 +3,13 @@ import webpush from "web-push";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 export async function GET() {
-  let ready=false;
+  let ready=false, issue="ambiente";
   if (pushConfig()) {
     try {
+      issue="assinatura";
       webpush.setVapidDetails(process.env.VAPID_SUBJECT || "https://arthur-khaki-nine.vercel.app",
         process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY);
+      issue="banco";
       const db=adminClient();
       const checks=await Promise.all([
         db.from("arthur_push_subscriptions").select("id",{head:true}).limit(1),
@@ -15,10 +17,10 @@ export async function GET() {
         db.from("financeiro_lancamentos").select("id",{head:true}).limit(1),
         db.from("v_arthur_saldo_caixa").select("saldo",{head:true}).limit(1)
       ]);
-      failures=checks.flatMap((result,i)=>result.error?[{area:["inscricoes","entregas","financeiro","saldo"][i],code:String(result.error.code||"conexao").slice(0,30)}]:[]);
-      ready=failures.length===0;
+      ready=checks.every(result=>!result.error);
+      if (ready) issue=null;
     } catch { ready=false; }
   }
-  return Response.json({ready,publicKey:ready?process.env.VAPID_PUBLIC_KEY:null},
+  return Response.json({ready,issue,publicKey:ready?process.env.VAPID_PUBLIC_KEY:null},
     {headers:{"Cache-Control":"no-store"}});
 }
