@@ -10,6 +10,8 @@ export default function manifest() {
     background_color: "#10141d",
     theme_color: "#10141d",
     icons: [
+      { src: "/icons/192", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icons/512", sizes: "512x512", type: "image/png", purpose: "any" },
       {
         src: "/arthur-icon.svg",
         sizes: "any",
