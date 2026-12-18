@@ -1,3 +1,4 @@
+import { testNotification } from "../../../../lib/push-format";
 import { adminClient, authenticatedUser, preferences, pushConfig, sendPush, validSubscription } from "../../../../lib/push-server";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
@@ -30,7 +31,9 @@ export async function POST(request) {
       return reply({enabled:false});
     }
     if (body.action==="test") {
-      await sendPush(sub,{title:"Arthur · Teste",body:"As notificações deste aparelho estão configuradas.",url:"/configuracoes"});
+      const message=testNotification(body.scenario || "vencimento");
+      if (!message) return reply({error:"Selecione um modelo de teste válido."},400);
+      await sendPush(sub,message);
       return reply({sent:true});
     }
     return reply({error:"Ação inválida."},400);
