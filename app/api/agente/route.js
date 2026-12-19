@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { retrieveConversationHistory, formatConversationAnswer } from "../../../lib/conversation-retrieval.js";
+import { retrieveConversationHistory, formatConversationAnswer, findNamedValues } from "../../../lib/conversation-retrieval.js";
 import { createHash } from "node:crypto";
 import { knowledgeTerms, retrieveKnowledge, documentDate, cleanKnowledgeContent, formatKnowledgeAnswer } from "../../../lib/knowledge-retrieval";
 
@@ -584,6 +584,16 @@ async function handleAgent(request, internalProgress = () => {}) {
     )) : [];
     const operationalText = operational.filter(r=>!r.error && r.rows?.length).map(r=>
       "["+r.source+"] "+JSON.stringify(r.rows).slice(0,8000)).join("\n").slice(0,16000);
+    const namedValues = findNamedValues(knowledge.candidates || [], conversation.terms);
+    const valueQuestion = /^(?:(?:qual (?:e )?(?:o )?)?valor(?: (?:do|da|de))?)\b/.test(normalizedMessage);
+    if (!attachments.length && valueQuestion && namedValues.length && !operational.some(r=>!r.error && r.rows?.length)) {
+      const label=conversation.terms[0];
+      const values=namedValues.slice(0,4);
+      const answer="Encontrei no histórico a referência de "+label+"."+ "\n\n" +
+        values.map(v=>"• R$ "+v.value+(v.dateLabel?" · referência próxima de "+v.dateLabel:"")).join("\n")+
+        "\n\nSão valores históricos. Não há confirmação de saldo ou pagamento atual nesta consulta.";
+      return json(200,{answer,historySaved:await saveTurn(answer)});
+    }
     const systemInstruction = `
 ## Ações nos módulos
 Quando o usuário comunicar um fato operacional novo (pagamento, recebimento, frete, mudança de OS, compra, veículo, auditoria ou conferência), consulte primeiro os registros existentes, inclusive registros_operacionais. Se for apenas discussão, hipótese ou pergunta, continue a conversa sem propor gravação. Se houver intenção explícita de lançar ou alterar, ou um fato concreto potencialmente registrável, reúna os dados e use propor_acao para apresentar uma confirmação na interface. Para fatos informados casualmente, pergunte se deseja integrar; a proposta é apenas uma pergunta com botões e não grava até a confirmação. Se o usuário disser não, siga a conversa. Não repita a pergunta para a mesma ação recusada.
