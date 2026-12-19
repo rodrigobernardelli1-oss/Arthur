@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { conversationTerms, retrieveConversationHistory, formatConversationAnswer, rankConversationMessage } from "../lib/conversation-retrieval.js";
+import { conversationTerms, retrieveConversationHistory, formatConversationAnswer, rankConversationMessage, findNamedValues } from "../lib/conversation-retrieval.js";
 
 function mockDb(tables) {
   return {from(table) {
@@ -43,3 +43,11 @@ test("sem identidade não consulta histórico",async()=>{
   assert.equal(result.rows.length,0);
 });
 
+
+test("extrai apenas valores associados ao nome e preserva referências distintas",()=>{
+  const rows=[{conteudo:"26/11 · Ateliê Aurora R$ 1.952,45 · Ateliê Beta R$ 2.000,00"},
+    {conteudo:"Ateliê Aurora Silva 🔴 Em atraso R$ 1.952,45"},
+    {conteudo:"Aurora R$ 1.202,67"}];
+  const values=findNamedValues(rows,["aurora"]).map(x=>x.value);
+  assert.deepEqual(new Set(values),new Set(["1.952,45","1.202,67"]));
+});
