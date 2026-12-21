@@ -127,6 +127,57 @@ function MarkdownTable({ headers, rows, chartRequested }) {
   const chartTitle = chartColumns.length ? "Comparativo visual" : "";
 
   return <div className="visual-block">
+    <style jsx global>{`
+        .visual-block{align-self:center;width:100%;max-width:100%;display:flex;flex-direction:column;gap:10px;margin:8px 0 12px}
+        .table-wrap{width:100%;min-width:0;max-width:100%;container-type:inline-size;border:1px solid #30323a;border-radius:12px;background:#15161b;overflow:hidden}
+        .assistant-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px;line-height:1.5}
+        .assistant-table th,.assistant-table td{padding:10px 12px;text-align:left;vertical-align:top;white-space:normal;overflow-wrap:anywhere;word-break:normal;border-bottom:1px solid #282a31}
+        .cell-content{white-space:normal;overflow-wrap:anywhere}
+        @container (max-width: 680px) {
+          .table-detailed .assistant-table,.table-detailed .assistant-table tbody{display:block;width:100%}
+          .table-detailed .assistant-table colgroup,.table-detailed .assistant-table thead{display:none}
+          .table-detailed .assistant-table tbody tr{display:block;padding:10px 12px;border-bottom:1px solid #30323a}
+          .table-detailed .assistant-table tbody tr:last-child{border-bottom:0}
+          .table-detailed .assistant-table td{display:grid;grid-template-columns:minmax(85px, 29%) minmax(0, 1fr);gap:8px;padding:5px 0;border:0}
+          .table-detailed .assistant-table td::before{content:attr(data-label);font-size:11px;font-weight:600;color:#999ba5;overflow-wrap:anywhere}
+          .table-detailed .assistant-table td:first-child .cell-content{font-weight:650}
+        }
+        @container (max-width: 480px) {
+          .table-compact .assistant-table,.table-compact .assistant-table tbody{display:block;width:100%}
+          .table-compact .assistant-table colgroup,.table-compact .assistant-table thead{display:none}
+          .table-compact .assistant-table tbody tr{display:block;padding:9px 12px;border-bottom:1px solid #30323a}
+          .table-compact .assistant-table tbody tr:last-child{border-bottom:0}
+          .table-compact .assistant-table td{display:grid;grid-template-columns:minmax(75px, 28%) minmax(0, 1fr);gap:8px;padding:4px 0;border:0}
+          .table-compact .assistant-table td::before{content:attr(data-label);font-size:11px;font-weight:600;color:#999ba5}
+        }
+        html[data-theme="light"] .assistant-table td::before{color:#656874}
+        .assistant-table th{position:sticky;top:0;background:#1b1c22;color:#cfd0d6;font-size:10.5px;letter-spacing:.025em;font-weight:650}
+        .assistant-table tbody tr:nth-child(even){background:#191a20}
+        .assistant-table tbody tr:last-child td{border-bottom:0}
+        .assistant-table .total-row{background:#22242b;font-weight:650;color:#f3f3f5}
+        .bar-chart-card{min-width:0;padding:14px;border:1px solid #30323a;border-radius:12px;background:#15161b}
+        .bar-chart-heading{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-bottom:8px}
+        .bar-chart-heading strong{font-size:11.5px;font-weight:650;color:#e7e7eb}
+        .bar-chart-heading span{font-size:10px;color:#858791}
+        .chart-legend{display:flex;flex-wrap:wrap;gap:7px 14px;margin:0 0 8px;color:#a5a6ae;font-size:10px}
+        .chart-legend span{display:inline-flex;align-items:center;gap:6px}
+        .chart-legend i{width:8px;height:8px;border-radius:50%}
+        .chart-scroll{overflow-x:auto;scrollbar-width:thin}
+        .bar-chart{display:block;width:100%;min-width:600px;height:auto;overflow:visible}
+        .chart-axis{stroke:#3a3c44;stroke-width:1}
+        .chart-label{fill:#bdbec5;font-size:10px;font-family:inherit}
+        .chart-value{fill:#d6d7dd;font-size:9px;font-family:inherit}
+        html[data-theme="light"] .table-wrap,html[data-theme="light"] .bar-chart-card{background:#fff;border-color:#e0e2e7}
+        html[data-theme="light"] .assistant-table th{background:#f0f1f4;color:#373942}
+        html[data-theme="light"] .assistant-table td{color:#34363e;border-color:#e8e9ed}
+        html[data-theme="light"] .assistant-table tbody tr:nth-child(even){background:#f8f9fa}
+        html[data-theme="light"] .assistant-table .total-row{background:#eceef2;color:#202127}
+        html[data-theme="light"] .bar-chart-heading strong,html[data-theme="light"] .chart-value{color:#34363e;fill:#34363e}
+        html[data-theme="light"] .bar-chart-heading span,html[data-theme="light"] .chart-legend{color:#686a73}
+        html[data-theme="light"] .chart-label{fill:#555761}
+        html[data-theme="light"] .chart-axis{stroke:#d5d7dc}
+
+    `}</style>
     {chartColumns.length > 0 && maxValue > 0 ? <section className="bar-chart-card" aria-label="Gráfico de barras">
       <div className="bar-chart-heading"><strong>{chartTitle}</strong><span>{headers[0]} × valores</span></div>
       {chartColumns.length > 1 ? <div className="chart-legend">{chartColumns.map((column, index) => <span key={"legend-" + index}><i style={{ background: palette[index] }} />{column.header}</span>)}</div> : null}
@@ -197,7 +248,13 @@ function renderAssistantText(content, chartRequested = false) {
     }
     rendered.push(<p className="answer-paragraph" key={"paragraph-" + first}>{renderInline(paragraph.join(" "), "paragraph-" + first)}</p>);
   }
-  return rendered;
+  return <><style jsx global>{`
+    .assistant-bubble .answer-paragraph{margin:0 0 12px;line-height:inherit}
+    .assistant-bubble .answer-list{margin:6px 0 14px;padding-left:23px}
+    .assistant-bubble .answer-list li{padding:2px 0}
+    .assistant-bubble .answer-rule{border:0;border-top:1px solid #383a43;margin:16px 0}
+    .assistant-bubble .formatted-heading{display:block;margin:15px 0 8px;font-size:1.05em}
+  `}</style>{rendered}</>;
 }
 
 function readableProgress(value) {
@@ -741,6 +798,19 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   return (
     <Shell titulo={titulo} sub={subtitulo} mobileCompact>
       <ChatOrganizationStyles />
+      <style jsx global>{`.chat-sidebar .folder-item{flex:0 0 auto}
+.chat-sidebar .folder-list{min-height:0;flex:0 1 auto}
+.chat-sidebar .chat-list{min-height:0;flex:1}
+.chat-sidebar .chat-row{display:flex;align-items:center;gap:3px;flex:0 0 auto;border-radius:8px}
+.chat-sidebar .chat-row.active{background:#222329}
+.chat-sidebar .chat-item{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;border-radius:8px;background:transparent;color:#b8b9c1;padding:9px 10px;cursor:pointer;font:inherit;font-size:12.5px}
+.chat-sidebar .chat-item:hover{background:#202127}
+.chat-sidebar .chat-row.active .chat-item{color:#f4f4f6}
+.chat-sidebar .rename-row{display:flex;width:100%;gap:4px;padding:3px}
+.chat-sidebar .rename-row input{min-width:0;flex:1;background:#191a20;color:#f2f2f5;border:1px solid #444650;border-radius:7px;padding:7px;font:inherit;font-size:12px}
+html[data-theme="light"] .chat-sidebar .chat-row.active{background:#eceef2}
+html[data-theme="light"] .chat-sidebar .chat-item{color:#555761}
+html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127}`}</style>
       {org.dialog}{org.notices}
       <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
         {mobileSidebarOpen ? <button type="button" className="mobile-sidebar-overlay" aria-label="Fechar histórico" onClick={() => setMobileSidebarOpen(false)} /> : null}
@@ -1068,54 +1138,6 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         :global(html[data-theme="light"]) .empty-mark{background:#e5f5ef;color:#26735b}
 
 
-        .visual-block{align-self:center;width:100%;max-width:100%;display:flex;flex-direction:column;gap:10px;margin:8px 0 12px}
-        .table-wrap{width:100%;min-width:0;max-width:100%;container-type:inline-size;border:1px solid #30323a;border-radius:12px;background:#15161b;overflow:hidden}
-        .assistant-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px;line-height:1.5}
-        .assistant-table th,.assistant-table td{padding:10px 12px;text-align:left;vertical-align:top;white-space:normal;overflow-wrap:anywhere;word-break:normal;border-bottom:1px solid #282a31}
-        .cell-content{white-space:normal;overflow-wrap:anywhere}
-        @container (max-width: 680px) {
-          .table-detailed .assistant-table,.table-detailed .assistant-table tbody{display:block;width:100%}
-          .table-detailed .assistant-table colgroup,.table-detailed .assistant-table thead{display:none}
-          .table-detailed .assistant-table tbody tr{display:block;padding:10px 12px;border-bottom:1px solid #30323a}
-          .table-detailed .assistant-table tbody tr:last-child{border-bottom:0}
-          .table-detailed .assistant-table td{display:grid;grid-template-columns:minmax(85px, 29%) minmax(0, 1fr);gap:8px;padding:5px 0;border:0}
-          .table-detailed .assistant-table td::before{content:attr(data-label);font-size:11px;font-weight:600;color:#999ba5;overflow-wrap:anywhere}
-          .table-detailed .assistant-table td:first-child .cell-content{font-weight:650}
-        }
-        @container (max-width: 480px) {
-          .table-compact .assistant-table,.table-compact .assistant-table tbody{display:block;width:100%}
-          .table-compact .assistant-table colgroup,.table-compact .assistant-table thead{display:none}
-          .table-compact .assistant-table tbody tr{display:block;padding:9px 12px;border-bottom:1px solid #30323a}
-          .table-compact .assistant-table tbody tr:last-child{border-bottom:0}
-          .table-compact .assistant-table td{display:grid;grid-template-columns:minmax(75px, 28%) minmax(0, 1fr);gap:8px;padding:4px 0;border:0}
-          .table-compact .assistant-table td::before{content:attr(data-label);font-size:11px;font-weight:600;color:#999ba5}
-        }
-        :global(html[data-theme="light"]) .assistant-table td::before{color:#656874}
-        .assistant-table th{position:sticky;top:0;background:#1b1c22;color:#cfd0d6;font-size:10.5px;letter-spacing:.025em;font-weight:650}
-        .assistant-table tbody tr:nth-child(even){background:#191a20}
-        .assistant-table tbody tr:last-child td{border-bottom:0}
-        .assistant-table .total-row{background:#22242b;font-weight:650;color:#f3f3f5}
-        .bar-chart-card{min-width:0;padding:14px;border:1px solid #30323a;border-radius:12px;background:#15161b}
-        .bar-chart-heading{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-bottom:8px}
-        .bar-chart-heading strong{font-size:11.5px;font-weight:650;color:#e7e7eb}
-        .bar-chart-heading span{font-size:10px;color:#858791}
-        .chart-legend{display:flex;flex-wrap:wrap;gap:7px 14px;margin:0 0 8px;color:#a5a6ae;font-size:10px}
-        .chart-legend span{display:inline-flex;align-items:center;gap:6px}
-        .chart-legend i{width:8px;height:8px;border-radius:50%}
-        .chart-scroll{overflow-x:auto;scrollbar-width:thin}
-        .bar-chart{display:block;width:100%;min-width:600px;height:auto;overflow:visible}
-        .chart-axis{stroke:#3a3c44;stroke-width:1}
-        .chart-label{fill:#bdbec5;font-size:10px;font-family:inherit}
-        .chart-value{fill:#d6d7dd;font-size:9px;font-family:inherit}
-        :global(html[data-theme="light"]) .table-wrap,:global(html[data-theme="light"]) .bar-chart-card{background:#fff;border-color:#e0e2e7}
-        :global(html[data-theme="light"]) .assistant-table th{background:#f0f1f4;color:#373942}
-        :global(html[data-theme="light"]) .assistant-table td{color:#34363e;border-color:#e8e9ed}
-        :global(html[data-theme="light"]) .assistant-table tbody tr:nth-child(even){background:#f8f9fa}
-        :global(html[data-theme="light"]) .assistant-table .total-row{background:#eceef2;color:#202127}
-        :global(html[data-theme="light"]) .bar-chart-heading strong,:global(html[data-theme="light"]) .chart-value{color:#34363e;fill:#34363e}
-        :global(html[data-theme="light"]) .bar-chart-heading span,:global(html[data-theme="light"]) .chart-legend{color:#686a73}
-        :global(html[data-theme="light"]) .chart-label{fill:#555761}
-        :global(html[data-theme="light"]) .chart-axis{stroke:#d5d7dc}
       `}</style>
     </Shell>
   );
