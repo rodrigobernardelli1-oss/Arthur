@@ -133,7 +133,7 @@ function MarkdownTable({ headers, rows, chartRequested }) {
         .assistant-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px;line-height:1.5}
         .assistant-table th,.assistant-table td{padding:10px 12px;text-align:left;vertical-align:top;white-space:normal;overflow-wrap:anywhere;word-break:normal;border-bottom:1px solid #282a31}
         .cell-content{white-space:normal;overflow-wrap:anywhere}
-        @container (max-width: 680px) {
+        @container (max-width: 560px) {
           .table-detailed .assistant-table,.table-detailed .assistant-table tbody{display:block;width:100%}
           .table-detailed .assistant-table colgroup,.table-detailed .assistant-table thead{display:none}
           .table-detailed .assistant-table tbody tr{display:block;padding:10px 12px;border-bottom:1px solid #30323a}
