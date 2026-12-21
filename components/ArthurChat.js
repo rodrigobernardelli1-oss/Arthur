@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Shell from "./Shell";
 import { useChatOrganization, ChatActions, ChatPinMark, ChatOrganizationStyles } from "./ChatOrganization";
 import { forgetLocalConversation } from "../lib/chat-organization";
@@ -283,8 +283,19 @@ function artworkDisplayContent(content) {
     return "Não consegui concluir a conferência nesta tentativa. Nenhum parecer foi liberado. Tente novamente.";
   return content;
 }
+function BackupMessage({content}) {
+  const [open,setOpen]=useState(false);
+  const line=content.indexOf("\n");
+  const title=(line<0?content:content.slice(0,line)).replace(/\*\*/g,"");
+  return <details onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary style={{cursor:"pointer",fontWeight:600}}>{title}</summary>
+    {open&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",font:"inherit"}}>{line<0?"":content.slice(line+1).trim()}</pre>}
+  </details>;
+}
 export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "" }) {
   const [messages, setMessages] = useState([]);
+  const [visibleCount,setVisibleCount]=useState(60);
+  const previousScroll=useRef(null);
   const [responseMeta, setResponseMeta] = useState({});
   const [responseUserId, setResponseUserId] = useState("");
   const [savedOpen, setSavedOpen] = useState(false);
@@ -311,7 +322,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     if (!jumpRequest) return;
     const element = document.getElementById("response-" + jumpRequest);
     if (element) { element.scrollIntoView({ block: "center", behavior: "smooth" }); setJumpRequest(""); }
-  }, [jumpRequest, messages]);
+    else {
+      const index=messages.findIndex(m=>m.requestId===jumpRequest);
+      if(index>=0) setVisibleCount(Math.max(60,messages.length-index));
+    }
+  }, [jumpRequest, messages, visibleCount]);
   useEffect(() => {
     if (!savedOpen) return;
     let active = true;
@@ -438,6 +453,17 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     } finally { if (mountedRef.current) setMicStarting(false); }
   }
   const scrollRef = useRef(null);
+  useEffect(()=>{setVisibleCount(60);previousScroll.current=null;},[conversationId]);
+  useLayoutEffect(()=>{
+    if(previousScroll.current!==null && scrollRef.current){
+      scrollRef.current.scrollTop=scrollRef.current.scrollHeight-previousScroll.current;
+      previousScroll.current=null;
+    }
+  },[visibleCount]);
+  function showOlder(){
+    if(scrollRef.current)previousScroll.current=scrollRef.current.scrollHeight-scrollRef.current.scrollTop;
+    setVisibleCount(n=>n+60);
+  }
   const fileRef = useRef(null);
   const storageKey = lockFolder ? `arthur-conversa-id:${initialFolder}` : "arthur-conversa-id";
 
@@ -923,15 +949,19 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           </div>}
           <div ref={scrollRef} aria-live="polite" className="message-list">
             {!artMode && !messages.length && <div className="mobile-empty-state"><div className="empty-mark">A</div><strong>Arthur 3.0</strong><span>Escolha por onde quer começar</span><div className="empty-actions"><button type="button" onClick={() => setMobileModulePickerOpen(true)}>Escolher módulo</button><button type="button" onClick={() => createConversation()}>＋ Novo chat</button></div></div>}
-            {messages.map((message, index) => {
+            {messages.length>visibleCount&&<button type="button" className="older-messages" onClick={showOlder}>Carregar mensagens anteriores · {messages.length-visibleCount}</button>}
+            {messages.slice(-visibleCount).map((message, localIndex) => {
+              const index=Math.max(0,messages.length-visibleCount)+localIndex;
               const artworkFailure = artMode && message.role === "assistant" && index > 0 && isArtworkProviderError(message.content);
               const artworkResult = artMode && message.role === "assistant" && index > 0 && !artworkFailure;
               return <div id={message.role === "assistant" && message.requestId ? "response-" + message.requestId : undefined} key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
                 {message.role === "assistant" && <ResponseThinking meta={responseMeta[message.requestId] || {}} />}
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
-                <div>{message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
-                {message.role === "assistant" && message.requestId && <PropostasArthur requestId={message.requestId} />}
+                <div>{message.role==="assistant" && message.content.startsWith("**Backup · Backup diário")
+                  ? <BackupMessage content={message.content}/>
+                  : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
+                {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && <PropostasArthur requestId={message.requestId} />}
                 {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
               </div>;
             })}
@@ -1009,6 +1039,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         .drop-overlay{position:absolute;inset:8px;z-index:20;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:2px dashed #6b9bff;border-radius:14px;background:rgba(22,35,60,.94);color:#eef4ff;text-align:center}
         .drop-overlay strong{font-size:18px}.drop-overlay span{font-size:13px;color:#bcccef}
         .history-warning{padding:10px 14px;background:#332b1b;color:#edd58e;border-bottom:1px solid #514429;font-size:12px}
+        .older-messages{align-self:center;border:1px solid #8885;border-radius:20px;background:transparent;color:inherit;padding:7px 12px;cursor:pointer;font:inherit;font-size:12px}
         .message-list{flex:1;overflow-y:auto;padding:clamp(18px,3vw,34px);display:flex;flex-direction:column;gap:18px;scrollbar-color:#383a42 transparent;scrollbar-width:thin}
         .bubble{max-width:min(820px,88%);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.72;padding:9px 0;border:0;font-size:14px;color:#e4e4e8}
         .assistant-bubble{align-self:center;width:min(820px,100%);min-width:0;background:transparent;white-space:normal}
