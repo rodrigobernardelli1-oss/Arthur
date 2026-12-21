@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { requestProfile, packEvidence, historicalEvidence } from "../lib/answer-evidence.js";
+import { requestProfile, packEvidence, historicalEvidence, validateAnswerDates } from "../lib/answer-evidence.js";
 
 test("financial reports do not confuse Portuguese articles with OS",()=>{
   assert.deepEqual(requestProfile("Relatório de todas as contas a pagar hoje","💲 Financeiro").domains,["financeiro"]);
@@ -22,4 +22,9 @@ test("historical excerpts retain surrounding context for distant matches",()=>{
   const content=("linha sem interesse\n").repeat(1000)+"Atelier Fabiana\nValor R$ 1.200,00\nVencimento 20/12/2026";
   const out=historicalEvidence([{titulo:"Relatório",conteudo:content}],24000,["fabiana"]);
   assert.match(out[0].content,/1.200,00/);
+});
+
+test("future production forecasts cannot be marked overdue",()=>{
+  assert.match(validateAnswerDates("| OS 12345 | 28/12/2026 | 🔴 Previsão vencida |","2026-12-21"),/Previsão futura/);
+  assert.match(validateAnswerDates("| OS 12345 | 18/12/2026 | 🔴 Previsão vencida |","2026-12-21"),/Previsão vencida/);
 });
