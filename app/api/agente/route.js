@@ -834,9 +834,9 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
       }
     }
 
-    const paymentStart = /^(?:eu )?(?:paguei|quitei|recebi)\b/;
+    const paymentStart = /^(?:eu )?(?:paguei|quitei|recebi|pago|paga|pagou|pafuei|(?:ja )?(?:esta|estava) (?:pago|paga)|(?:ja )?(?:pago|paga))\b/;
     const previousUser = [...history].reverse().find(m=>m.role==="user")?.content || "";
-    const paymentMessage = paymentStart.test(rawAction) ? message
+    const paymentMessage = /\b(?:nao|nunca|amanha|vou|irei|devo)\b/.test(rawAction) ? "" : paymentStart.test(rawAction) || /\b(?:pagou|apgou|quitou|pago|paga)$/.test(rawAction) ? message
       : paymentStart.test(normalizeAction(previousUser)) && /^(?:foi |pela? |no |na |via )?(?:nubank|cresol|cressol|infinity|infiniti|caixa|mercado pago|dinheiro|cheque)\b/i.test(rawAction)
         ? previousUser + " " + message : "";
     if (!attachments.length && paymentMessage) {
@@ -850,7 +850,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
         : /\bhoje\b/.test(normalized) ? now : /\bontem\b/.test(normalized) ? yesterday.toISOString().slice(0,10) : "";
       const valueMatch=normalized.match(/r\$\s*([\d.]+(?:,\d{2})?)/);
       const value=valueMatch ? Number(valueMatch[1].replace(/\./g,"").replace(",",".")) : 0;
-      let term=paymentMessage.replace(/^(?:eu )?(?:paguei|quitei|recebi)\s*/i,"")
+      let term=paymentMessage.replace(/^(?:eu )?(?:paguei|quitei|recebi|pago|paga|pagou|pafuei|(?:já |ja )?(?:está|esta|estava) (?:pago|paga))\s*/i,"").replace(/\b(?:já|ja|foi|pago|paga|pagou|apgou|quitou|quitado|quitada|está|esta)\b/gi," ")
         .replace(/(?:r\$\s*[\d.,]+|\b(?:hoje|ontem|via|pelo|pela|no|na|em|pix|dinheiro|cheque|nubank|cresol|cressol|infinity|infiniti|caixa|mercado pago|pj|pf)\b|\b\d{2}\/\d{2}(?:\/\d{4})?\b)/gi," ")
         .replace(/[,.!?]/g," ").replace(/\s+/g," ").trim();
       if (term.length < 3) {
@@ -858,9 +858,31 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
         return json(200,{answer,historySaved:await saveTurn(answer)});
       }
       const safe=escapeFilter(term);
-      const {data: matches,error: lookupError}=await supabase.from("financeiro_lancamentos")
+      let {data: matches,error: lookupError}=await supabase.from("financeiro_lancamentos")
         .select("id,tipo,descricao,favorecido,documento,valor,status,atualizado_em")
         .or("favorecido.ilike.%"+safe+"%,descricao.ilike.%"+safe+"%").limit(30);
+      // Uma grafia aproximada só gera proposta quando há um único título compatível.
+      if(!lookupError && !matches?.length){
+        const normalizeName=v=>normalizeAction(v).replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
+        const distance=(a,b)=>{
+          let row=Array.from({length:b.length+1},(_,i)=>i);
+          for(let i=1;i<=a.length;i++){const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(next[j-1]+1,row[j]+1,row[j-1]+(a[i-1]===b[j-1]?0:1));row=next;}return row[b.length];
+        };
+        const wanted=normalizeName(term);
+        const found=[];
+        for(let offset=0;offset<3000;offset+=500){
+          const result=await supabase.from("financeiro_lancamentos").select("id,tipo,descricao,favorecido,documento,valor,status,atualizado_em")
+            .in("status",["aberto","confirmado"]).range(offset,offset+499);
+          if(result.error){lookupError=result.error;break;}
+          for(const row of result.data||[]){
+            if([row.favorecido,row.descricao].filter(Boolean).some(v=>{
+              const n=normalizeName(v);return n===wanted || (wanted.length>=7 && Math.abs(n.length-wanted.length)<=2 && distance(n,wanted)<=2);
+            }))found.push(row);
+          }
+          if((result.data||[]).length<500)break;
+        }
+        matches=found;
+      }
       const relevant=(matches||[]).filter(x=>/recebi/i.test(normalized) ? x.tipo==="conta_receber" : ["conta_pagar","salario","retirada"].includes(x.tipo));
       const open=relevant.filter(x=>["aberto","confirmado"].includes(x.status));
       const exact=value ? open.filter(x=>Number(x.valor)===value) : open;
@@ -869,11 +891,10 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
       else if (!open.length && relevant.length) answer="Encontrei registros de "+term+", mas nenhum está aberto. Confira o histórico antes de criar outra baixa.";
       else if (!exact.length) answer="Não encontrei um título atual compatível para "+term+". Informe documento, valor e vencimento para conferir antes de cadastrar.";
       else if (exact.length>1) answer="Encontrei mais de um título para "+term+":\n"+exact.map(x=>"• "+x.id+" · "+x.descricao+" · "+Number(x.valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})).join("\n")+"\nQual título foi movimentado?";
-      else if (!bank || !date) answer="Encontrei "+exact[0].descricao+" · "+Number(exact[0].valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})+". Informe "+[!bank?"o banco/conta":"",!date?"a data efetiva":""] .filter(Boolean).join(" e ")+" para preparar a baixa.";
       else {
         const row=exact[0];
         return prepareDirectAction("baixar_financeiro",{registro_id:String(row.id),descricao:row.descricao,
-          valor:Number(row.valor),data:date,banco:bank,versao:row.atualizado_em},"Encontrei "+row.descricao+" e preparei a baixa de "+Number(row.valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})+".");
+          valor:Number(row.valor),data:date || now,banco:bank,versao:row.atualizado_em},"Encontrei "+row.descricao+" e preparei a baixa de "+Number(row.valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})+".");
       }
       return json(200,{answer,historySaved:await saveTurn(answer)});
     }
