@@ -1,6 +1,7 @@
+import { attachmentType, DOCUMENT_TYPES, extractDocumentText } from "../../../lib/document-attachments.js";
 import { formatAnswerPresentation, reconcileFinancialTables } from "../../../lib/answer-presentation.js";
 import { createClient } from "@supabase/supabase-js";
-import { retrieveConversationHistory, formatConversationAnswer } from "../../../lib/conversation-retrieval.js";
+import { retrieveConversationHistory, conversationTerms, formatConversationAnswer } from "../../../lib/conversation-retrieval.js";
 import { createHash } from "node:crypto";
 import { requestProfile, DOMAIN_SOURCES, packEvidence, historicalEvidence, financialEvidence, validateAnswerDates } from "../../../lib/answer-evidence.js";
 import { knowledgeTerms, retrieveKnowledge, documentDate, cleanKnowledgeContent, formatKnowledgeAnswer } from "../../../lib/knowledge-retrieval";
@@ -434,19 +435,19 @@ async function handleAgent(request, internalProgress = () => {}) {
     if (submittedAttachments.length > 3) return json(400, { error: "Envie no máximo 3 arquivos por conferência." });
     let attachments = submittedAttachments.map((item) => ({
       filename: String(item?.filename || "anexo").slice(0, 200),
-      mimeType: item?.mimeType,
+      mimeType: attachmentType(item?.filename, item?.mimeType),
       size: Number(item?.size || 0),
       data: typeof item?.data === "string" ? item.data : "",
       storagePath: typeof item?.storagePath === "string" ? item.storagePath : ""
     }));
-    const allowedAttachmentTypes = ["image/png", "image/jpeg", "image/webp", "application/pdf"];
+    const allowedAttachmentTypes = ["image/png", "image/jpeg", "image/webp", "application/pdf", ...DOCUMENT_TYPES];
     if (attachments.some((item) => !allowedAttachmentTypes.includes(item.mimeType) || (!item.storagePath && !item.data) || (item.data && item.data.length > 4_000_000))) {
-      return json(400, { error: "Anexe uma imagem PNG/JPEG/WebP ou PDF válido. Arquivos maiores devem ser enviados pelo armazenamento privado de artes." });
+      return json(400, { error: "Anexe uma imagem, PDF ou documento TXT, MD, CSV, DOCX ou XLSX válido." });
     }
     const declaredBytes = attachments.reduce((total, item) => total + (item.size || Math.ceil(item.data.length * 3 / 4)), 0);
     if (declaredBytes > 12 * 1024 * 1024) return json(413, { error: "O conjunto de anexos pode ter até 12 MB por conferência." });
     const conversationId = typeof body.conversationId === "string" && /^[0-9a-f-]{36}$/i.test(body.conversationId) ? body.conversationId : null;
-    const { data: customModuleRows, error: customModuleError } = await supabase.from("arthur_modulos").select("nome,icone").limit(100);
+    const { data: customModuleRows, error: customModuleError } = FOLDERS.includes(body.folder) ? {data: [], error: null} : await supabase.from("arthur_modulos").select("nome,icone").limit(100);
     const customFolders = customModuleError ? [] : (customModuleRows || []).map((item) => `${item.icone || "📁"} ${item.nome}`);
     const allFolders = [...FOLDERS, ...customFolders];
     const folder = allFolders.includes(body.folder) ? body.folder : FOLDERS[0];
@@ -459,6 +460,7 @@ async function handleAgent(request, internalProgress = () => {}) {
       if (!item.storagePath.startsWith(ownPrefix) || item.storagePath.includes("..") || item.storagePath.includes("\\")) {
         throw new Error("O arquivo de arte não pertence à sua sessão.");
       }
+      if (item.data) return item;
       const { data: fileBlob, error: storageError } = await supabase.storage.from("arthur-arte").download(item.storagePath);
       if (storageError || !fileBlob) {
         throw new Error("Não consegui abrir o anexo privado no Supabase Storage. Confira se o script de armazenamento de artes foi executado.");
@@ -466,6 +468,14 @@ async function handleAgent(request, internalProgress = () => {}) {
       if (fileBlob.size > 12 * 1024 * 1024) throw new Error("Cada arquivo da conferência deve ter até 12 MB.");
       return { ...item, size: fileBlob.size, data: Buffer.from(await fileBlob.arrayBuffer()).toString("base64") };
     }));
+    if (folder === "🎨 Conferência de Artes" && attachments.some(item => DOCUMENT_TYPES.includes(item.mimeType))) {
+      return json(400, { error: "Na conferência de artes, envie imagens ou PDFs." });
+    }
+    try {
+      for (const item of attachments) {
+        if (DOCUMENT_TYPES.includes(item.mimeType)) item.documentText = extractDocumentText(item.filename, item.mimeType, item.data);
+      }
+    } catch (error) { return json(400, { error: error.message || "Não consegui ler o documento." }); }
     const actualBytes = attachments.reduce((total, item) => total + (item.size || Math.ceil(item.data.length * 3 / 4)), 0);
     if (actualBytes > 12 * 1024 * 1024) return json(413, { error: "O conjunto de arquivos pode ter até 12 MB por conferência." });
     if (attachments.length && folder === "🎨 Conferência de Artes") onProgress("Separando arte final, gabarito e referências…");
@@ -556,76 +566,83 @@ async function handleAgent(request, internalProgress = () => {}) {
       .filter((m) => ["user", "model", "assistant"].includes(m.role) && typeof m.content === "string")
       .map((m) => ({ role: m.role === "model" ? "assistant" : m.role, content: m.content.slice(0, 2000) })) : [];
 
-    onProgress("Buscando memórias relacionadas ao pedido…");
+    onProgress("Buscando informações relacionadas…");
     const memoryTerms = knowledgeTerms(message, history);
     let memoryQuery = supabase.from("arthur_memorias").select("categoria,chave,conteudo").eq("ativo", true).order("atualizado_em", { ascending: false });
-    if (memoryTerms.length) memoryQuery = memoryQuery.or(memoryTerms.flatMap((word) => [`chave.ilike.%${escapeFilter(word)}%`, `conteudo.ilike.%${escapeFilter(word)}%`]).join(","));
-    const { data: savedMemories, error: memoryError } = await memoryQuery.limit(memoryTerms.length ? 30 : 0);
-    const memoryText = (savedMemories || []).map(m => `- [${m.categoria}] ${m.chave}: ${m.conteudo}`).join("\n").slice(0, 12000);
-    const guideTitle = `Guia de continuidade · ${folder} · ChatGPT`;
-    const [guideResult, knowledge] = await Promise.all([
+    if (memoryTerms.length) memoryQuery = memoryQuery.or(memoryTerms.flatMap(word => ["chave","conteudo"].map(c => c+".ilike.%"+escapeFilter(word)+"%")).join(","));
+    const guideTitle = "Guia de continuidade · " + folder + " · ChatGPT";
+    // As fontes independentes começam juntas, preservando os limites e filtros de cada consulta.
+    const contextPromise = Promise.all([
+      Promise.resolve(memoryQuery.limit(memoryTerms.length ? 30 : 0)),
       supabase.from("arthur_base_conhecimento").select("titulo,conteudo").eq("empresa_id","MEGA_SUL")
         .eq("ativo",true).eq("modulo",folder).eq("titulo",guideTitle).limit(1),
-      retrieveKnowledge(supabase, folder, message, history)
+      retrieveKnowledge(supabase, folder, message, history),
+      retrieveConversationHistory(supabase, authData.user.id, message, history)
     ]);
-    const guide = String(guideResult.data?.[0]?.conteudo || "").slice(0, 6000);
-    const excerpts = knowledge.excerpts;
-    const retrievalNotice = `Termos: ${knowledge.terms.join(", ") || "consulta geral"}. Trechos selecionados: ${knowledge.selected} de ${knowledge.matched} candidatos classificados. ` +
-      (knowledge.error || guideResult.error || memoryError ? "Uma fonte apresentou falha. " : "") +
-      (knowledge.capped ? "A busca atingiu o limite de candidatos. " : "") +
-      (knowledge.selected < knowledge.matched ? "A seleção não contém todos os candidatos. " : "");
     const normalizeKnowledgeFolder = v => String(v||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
-    const conversation = await retrieveConversationHistory(supabase, authData.user.id, message, history);
-    const priorNotes = conversation.excerpts;
-    // Combine as fontes do setor e os nomes específicos antes de pedir a resposta.
     const normalizedMessage = normalizeKnowledgeFolder(message);
-    const genericTerms = new Set("financeiro caixa contas conta sobra sobraria faltam ate previsao projecao provisoes provisao saldo fechamento periodo contas conta pagar receber pagamento pagamentos recebimento recebimentos saldo producao ordem ordens montagem os logistica frete fretes veiculo veiculos entrega entregas cotacao cotacoes compras estoque material materiais cordoes comercial orcamento auditoria arte artes parecer relatorio resumo completo completa todos todas tudo atual atualizado recente ultima ultimo hoje ontem amanha dia semana mes situacao geral posicao programacao comparar compare conferir conferencia total totais pendencias pendente aberto abertos vencimento vencimentos listar lista mostre mostrar".split(" "));
-    const lookupTerms = conversation.terms.filter(t => !genericTerms.has(t)).slice(0, 3);
+    const genericTerms = new Set("financeiro caixa contas conta sobra sobraria faltam ate previsao projecao provisoes provisao saldo fechamento periodo pagar receber pagamento pagamentos recebimento recebimentos producao ordem ordens montagem os logistica frete fretes veiculo veiculos entrega entregas cotacao cotacoes compras estoque material materiais cordoes comercial orcamento auditoria arte artes parecer relatorio resumo completo completa todos todas tudo atual atualizado recente ultima ultimo hoje ontem amanha dia semana mes situacao geral posicao programacao comparar compare conferir conferencia total totais pendencias pendente aberto abertos vencimento vencimentos listar lista mostre mostrar".split(" "));
+    const lookupTerms = conversationTerms(message, history).filter(t => !genericTerms.has(t)).slice(0, 3);
     const sourceNames = [...new Set(profile.domains.flatMap(d => DOMAIN_SOURCES[d] || []))];
     if (/arte|gabarito|parecer/.test(normalizedMessage) && !sourceNames.includes("conferencias_arte")) sourceNames.push("conferencias_arte");
     if (!sourceNames.includes("registros_operacionais")) sourceNames.push("registros_operacionais");
     const operational = [];
-    if (profile.comprehensive && !attachments.length) {
-      onProgress("Cruzando os registros dos setores…");
-      const sectors = { financeiro:"financeiro", producao:"producao", logistica:"logistica", compras:"compras", comercial:"comercial", auditoria:"auditoria", arte:"arte" };
-      const sector = profile.domains.length === 1 ? sectors[profile.domains[0]] : null;
-      const query = lookupTerms.length ? lookupTerms[0] : "";
-      const results = await Promise.all(sourceNames.map(async source => {
-        try {
-          const args = { source, limit:1000, recent:true, ...(query ? {query} : {}),
-            ...(source === "registros_operacionais" && sector ? {sector} : {}) };
-          const first = await querySource(supabase,args,onProgress,authData.user.id);
-          if (first.error || !first.truncated) return first;
-          const rows = [...first.rows];
-          for (let offset=1000; offset<Math.min(first.count,3000); offset+=1000) {
-            const page=await querySource(supabase,{...args,offset},onProgress,authData.user.id);
-            if (page.error || !page.rows?.length) break;
-            rows.push(...page.rows);
-          }
-          return {...first,rows,returned:rows.length,truncated:first.count>rows.length};
-        } catch { return {error:true,source:SOURCES[source].label}; }
-      }));
-      operational.push(...results);
-    } else if (lookupTerms.length) {
-      const results = await Promise.all(sourceNames.flatMap(source => lookupTerms.map(async query => {
+    const sectors = { financeiro:"financeiro", producao:"producao", logistica:"logistica", compras:"compras", comercial:"comercial", auditoria:"auditoria", arte:"arte" };
+    const sector = profile.domains.length === 1 ? sectors[profile.domains[0]] : null;
+    const operationalPromise = (async () => {
+      if (profile.comprehensive && !attachments.length) {
+        onProgress("Cruzando os registros dos setores…");
+        return Promise.all(sourceNames.map(async source => {
+          try {
+            const args = { source, limit:1000, recent:true, ...(lookupTerms[0] ? {query:lookupTerms[0]} : {}),
+              ...(source === "registros_operacionais" && sector ? {sector} : {}) };
+            const first = await querySource(supabase,args,onProgress,authData.user.id);
+            if (first.error || !first.truncated) return first;
+            const rows = [...first.rows];
+            for (let offset=1000; offset<Math.min(first.count,3000); offset+=1000) {
+              const page=await querySource(supabase,{...args,offset},onProgress,authData.user.id);
+              if (page.error || !page.rows?.length) break;
+              rows.push(...page.rows);
+            }
+            return {...first,rows,returned:rows.length,truncated:first.count>rows.length};
+          } catch { return {error:true,source:SOURCES[source].label}; }
+        }));
+      }
+      if (!lookupTerms.length) return [];
+      return Promise.all(sourceNames.flatMap(source => lookupTerms.map(async query => {
         try { return await querySource(supabase,{source,query,limit:100,recent:true},onProgress,authData.user.id); }
         catch { return {error:true,source:SOURCES[source].label}; }
       })));
-      operational.push(...results);
-    }
-    // Evite repetir a mesma linha quando mais de um termo encontra o registro.
+    })();
+    const folderByDomain={financeiro:FOLDERS[0],producao:FOLDERS[1],logistica:FOLDERS[2],compras:FOLDERS[3],comercial:FOLDERS[4],auditoria:FOLDERS[5],arte:FOLDERS[6]};
+    const reportsPromise = profile.comprehensive && !attachments.length
+      ? Promise.all(profile.domains.slice(0,3).map(d=>latestReport(supabase,folderByDomain[d],authData.user.id,message,onProgress)))
+      : Promise.resolve([]);
+    const [[memoryResult, guideResult, knowledge, conversation], sourceResults, reports] =
+      await Promise.all([contextPromise, operationalPromise, reportsPromise]);
+    const savedMemories = memoryResult.data;
+    const memoryError = memoryResult.error;
+    const memoryText = (savedMemories || []).map(m => "- ["+m.categoria+"] "+m.chave+": "+m.conteudo).join("\n").slice(0,12000);
+    const guide = String(guideResult.data?.[0]?.conteudo || "").slice(0,6000);
+    const excerpts = knowledge.excerpts;
+    const retrievalNotice = "Termos: "+(knowledge.terms.join(", ") || "consulta geral")+". Trechos selecionados: "+knowledge.selected+" de "+knowledge.matched+" candidatos classificados. " +
+      (knowledge.error || guideResult.error || memoryError ? "Uma fonte apresentou falha. " : "") +
+      (knowledge.capped || conversation.capped ? "A busca atingiu o limite de candidatos. " : "") +
+      (knowledge.selected < knowledge.matched ? "A seleção não contém todos os candidatos. " : "");
+    const priorNotes = conversation.excerpts;
+    operational.push(...sourceResults);
     const grouped = new Map();
-    for (const r of operational) {
-      if (r.error) { grouped.set("error:"+(r.source||grouped.size),r); continue; }
-      if (!r.source || !Array.isArray(r.rows)) continue;
-      const key=r.source+"|"+(r.snapshot_date||"");
+    for (const result of operational) {
+      if (result.error) { grouped.set("error:"+(result.source||grouped.size),result); continue; }
+      if (!result.source || !Array.isArray(result.rows)) continue;
+      const key=result.source+"|"+(result.snapshot_date||"");
       const previous=grouped.get(key);
-      if (!previous) grouped.set(key,{...r,rows:[...r.rows]});
+      if (!previous) grouped.set(key,{...result,rows:[...result.rows]});
       else {
         const keyOf=row=>String(row.id ?? JSON.stringify(row));
-        const rows=new Map([...previous.rows,...r.rows].map(row=>[keyOf(row),row]));
+        const rows=new Map([...previous.rows,...result.rows].map(row=>[keyOf(row),row]));
         previous.rows=[...rows.values()];
-        previous.count=Math.max(previous.count||0,r.count||0,rows.size);
+        previous.count=Math.max(previous.count||0,result.count||0,rows.size);
         previous.truncated=previous.count>rows.size;
       }
     }
@@ -633,16 +650,12 @@ async function handleAgent(request, internalProgress = () => {}) {
     const historical = profile.domains.includes("financeiro") && knowledge.terms.length
       ? financialEvidence(knowledge.candidates, knowledge.terms, 60000)
       : historicalEvidence(knowledge.rows, profile.comprehensive ? 60000 : 24000, profile.comprehensive ? [] : lookupTerms);
-    let savedReports=[];
-    if (profile.comprehensive && !attachments.length) {
-      const folderByDomain={financeiro:FOLDERS[0],producao:FOLDERS[1],logistica:FOLDERS[2],compras:FOLDERS[3],comercial:FOLDERS[4],auditoria:FOLDERS[5],arte:FOLDERS[6]};
-      const reports=await Promise.all(profile.domains.slice(0,3).map(d=>latestReport(supabase,folderByDomain[d],authData.user.id,message,onProgress)));
-      savedReports=reports.filter(r=>r.report && (!lookupTerms.length || lookupTerms.some(t=>normalizeKnowledgeFolder(r.report.content).includes(t)))).map(r=>r.report);
-    }
+    const savedReports=reports.filter(r=>r.report && (!lookupTerms.length || lookupTerms.some(t=>normalizeKnowledgeFolder(r.report.content).includes(t)))).map(r=>r.report);
     const operationalText=JSON.stringify(evidence);
     const historicalText=JSON.stringify(historical);
     const systemInstruction = `
 ## Conferência e resposta
+Em todos os módulos, organize respostas com parágrafos curtos separados por linha em branco. Use títulos curtos em negrito quando houver seções, listas com um item por linha e tabelas quando houver comparação de registros. Separe totais, situação e pendências. Evite linhas de texto corrido com vários nomes e valores. Para respostas simples, responda diretamente. Preserve todos os dados solicitados e as ressalvas necessárias.
 Para pedidos abrangentes, construa a resposta a partir das linhas disponíveis e dos documentos relacionados. Organize por assunto e período. Inclua registros individuais, identificadores comerciais, datas, valores, status, totais e divergências pertinentes. Compare as correções mais recentes com a posição anterior, preservando datas-base e separando previsto, realizado e pago. Não trate registros de fontes diferentes como títulos adicionais sem verificar duplicidade. Se houver lacunas ou cobertura incompleta, identifique o que falta e entregue tudo que foi confirmado. Não resuma uma lista solicitada como completa em poucos exemplos. Em produção, relacione OS, cliente, quantidade, etapa e previsão. Em logística, relacione origem, destino, volumes, medidas, peso, custo e situação quando disponíveis. Em finanças, relacione título, favorecido, vencimento, valor, baixa e saldo quando disponíveis. Não invente campos. Compare cada previsão com a data de hoje em São Paulo. Uma previsão futura não está vencida. Data passada por si só não comprova atraso nem situação operacional atual. Nunca apresente a data de hoje como data-base da fonte sem evidência. Identifique a data-base original e correções posteriores. Para perguntas sobre um nome, leia também as linhas próximas no documento e as mensagens anteriores para explicar a que cada valor se refere. Use cálculos verificáveis e ferramentas de soma quando necessário. Se houver uma fonte relevante, investigue antes de concluir que não há informação.
 ## Organização das respostas
 Use títulos curtos em negrito, parágrafos separados e tabelas Markdown para listas financeiras com vários títulos. Em listas de ateliês, use uma linha por ateliê e colunas de valor, baixas informadas, saldo e situação quando houver evidência. Mostre pagamentos parciais com data e valor, preserve o valor original e calcule o saldo em centavos. Uma baixa anterior à data da posição só reduz o título se houver vínculo explícito e se ainda não estiver incluída no valor apresentado. Confira as somas das colunas e evite reaplicar baixas. Diferencie títulos distintos do mesmo favorecido e consolide apenas duplicatas identificadas. Não repita o mesmo título em uma tabela e novamente em uma lista. Apresente o total com o escopo e a data da posição. Para cada título, confronte a posição inicial com as correções explícitas posteriores e use a mais recente aplicável. Evite a frase genérica “Esses dados são históricos quando não há confirmação mais recente”. Quando a situação atual não puder ser confirmada, informe a data da posição e a pendência específica junto ao título afetado. Não atribua data atual a um registro antigo nem omita uma divergência relevante.
@@ -656,6 +669,8 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
     for (const attachment of attachments) {
       if (attachment.mimeType.startsWith("image/")) {
         userContent.push({ type: "input_image", image_url: "data:" + attachment.mimeType + ";base64," + attachment.data });
+      } else if (DOCUMENT_TYPES.includes(attachment.mimeType)) {
+        userContent.push({ type: "input_text", text: "Documento anexado: " + attachment.filename + "\n" + attachment.documentText });
       } else if (attachment.mimeType === "application/pdf") {
         userContent.push({ type: "input_file", filename: attachment.filename || "anexo.pdf", file_data: "data:application/pdf;base64," + attachment.data });
       }
@@ -663,7 +678,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
     const input = [...history, { role: "user", content: userContent }];
     const googleContents = [...history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }))];
     const googleUserParts = [{ text: message }];
-    for (const attachment of attachments) googleUserParts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
+    for (const attachment of attachments) googleUserParts.push(DOCUMENT_TYPES.includes(attachment.mimeType) ? { text: "Documento anexado: " + attachment.filename + "\n" + attachment.documentText } : { inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
     googleContents.push({ role: "user", parts: googleUserParts });
 
     async function saveTurn(answer, options = {}) {
@@ -945,12 +960,12 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
       return json(200, { answer, historySaved });
     }
 
-    async function askGateway() {
+    async function askGateway(context) {
       onProgress("Consultando o modelo de IA…");
       const response = await fetch("https://ai-gateway.vercel.sh/v1/responses", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${gatewayKey}` },
-        signal: AbortSignal.timeout(Math.max(1000, Math.min(detailedRequest || profile.comprehensive ? 65000 : 20000, providerTimeLeft()))),
+        signal: context.signal(Math.max(1000, Math.min(detailedRequest || profile.comprehensive ? 65000 : 20000, context.timeLeft()))),
         body: JSON.stringify({ model: gatewayModel, instructions: systemInstruction, input, tools: [declaration, ...writeDeclarations], tool_choice: "auto", max_output_tokens: maxResponseTokens, store: false })
       });
       const raw = await response.text();
@@ -960,15 +975,13 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
       return result;
     }
 
-    let providerDeadline = requestDeadline;
-    const providerTimeLeft = () => Math.min(providerDeadline, requestDeadline - 10000) - Date.now();
 
-    async function askOpenAI() {
+    async function askOpenAI(context) {
       const errors = [];
       for (let keyIndex = 0; keyIndex < openaiKeys.length; keyIndex++) {
         const apiKey = openaiKeys[keyIndex];
         for (let attempt = 0; attempt < 2; attempt++) {
-          if (providerTimeLeft() < 1000) break;
+          if (context.timeLeft() < 1000) break;
           onProgress(attempt === 0
             ? (keyIndex === 0 ? "Consultando OpenAI como provedor alternativo…" : "Tentando a chave reserva da OpenAI…")
             : "OpenAI está ocupado; tentando novamente…");
@@ -977,7 +990,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
             response = await fetch("https://api.openai.com/v1/responses", {
               method: "POST",
               headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
-              signal: AbortSignal.timeout(Math.max(1000, Math.min(detailedRequest || profile.comprehensive ? 65000 : 20000, providerTimeLeft()))),
+              signal: context.signal(Math.max(1000, Math.min(detailedRequest || profile.comprehensive ? 65000 : 20000, context.timeLeft()))),
               body: JSON.stringify({
                 model: openaiModel,
                 instructions: systemInstruction,
@@ -1007,7 +1020,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
             ["rate_limit_exceeded", "server_error", "temporarily_unavailable"].includes(status);
           errors.push(result.error?.message || "OpenAI respondeu HTTP " + response.status + ".");
           if ([401, 403].includes(response.status)) break;
-          if (transient && attempt === 0 && providerTimeLeft() > 3000) {
+          if (transient && attempt === 0 && context.timeLeft() > 3000) {
             onProgress("OpenAI está temporariamente indisponível; vou tentar novamente…");
             await new Promise((resolve) => setTimeout(resolve, 900 + Math.floor(Math.random() * 300)));
             continue;
@@ -1025,7 +1038,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
       throw new Error("A OpenAI também não conseguiu responder. Confira OPENAI_API_KEY e a disponibilidade do serviço.");
     }
 
-    async function askGeminiDirect() {
+    async function askGeminiDirect(context) {
       const functionDeclarations = [declaration, ...writeDeclarations].map(({ type, name, description, parameters }) => ({ name, description, parameters: geminiSchema(parameters) }));
       const models = [...new Set([geminiModel, "gemini-3.8-flash", "gemini-3.5-flash-lite"])];
       let lastError;
@@ -1038,7 +1051,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
         for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
           const selectedModel = models[modelIndex];
           for (let attempt = 0; attempt < 2; attempt++) {
-            if (requestDeadline - Date.now() < 12000) break;
+            if (context.timeLeft() < 1000) break;
             onProgress(attempt > 0
               ? "Gemini está com alta demanda; tentando novamente…"
               : keyIndex > 0
@@ -1052,7 +1065,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
               response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(selectedModel) + ":generateContent", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-                signal: AbortSignal.timeout(Math.max(1000, Math.min(detailedRequest || profile.comprehensive ? 65000 : 20000, providerTimeLeft()))),
+                signal: context.signal(Math.max(1000, Math.min(detailedRequest || profile.comprehensive ? 65000 : 20000, context.timeLeft()))),
                 body: JSON.stringify({
                   systemInstruction: { parts: [{ text: systemInstruction }] },
                   contents: googleContents,
@@ -1063,7 +1076,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
             } catch (error) {
               lastError = error;
               if (error?.name === "TimeoutError" || error?.name === "AbortError") {
-                if (providerTimeLeft() > 3000 && (modelIndex < models.length - 1 || keyIndex < googleKeys.length - 1)) break;
+                if (context.timeLeft() > 3000 && (modelIndex < models.length - 1 || keyIndex < googleKeys.length - 1)) break;
                 throw new Error("O Gemini demorou para responder. Vou verificar os outros provedores configurados.");
               }
               break;
@@ -1095,7 +1108,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
               if ([400, 404, 422].includes(response.status)) break;
               throw new Error("Gemini recusou esta solicitação (HTTP " + response.status + ").");
             }
-            if (attempt === 0 && providerTimeLeft() > 3000) {
+            if (attempt === 0 && context.timeLeft() > 3000) {
               const backoffMs = Math.min(2500, 700 * (2 ** (attempt + modelIndex))) + Math.floor(Math.random() * 250);
               onProgress("Gemini está ocupado; aguardando um instante antes de tentar outra vez…");
               await new Promise((resolve) => setTimeout(resolve, backoffMs));
@@ -1129,29 +1142,48 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
         ["OpenAI", "openai", openaiKeys.length > 0, askOpenAI],
         ["Gemini", "gemini", googleKeys.length > 0, askGeminiDirect],
         ["Vercel AI Gateway", "gateway", Boolean(gatewayKey), askGateway]
-      ];
-      const errors = [];
-      for (const [label, name, enabled, ask] of providers) {
-        if (!enabled || unavailableProviders.has(name)) continue;
-        if (activeProvider && name !== activeProvider) {
-          onProgress(label + " como provedor alternativo…");
-        }
-        try {
-          // Cada provedor tem um orçamento próprio para preservar tempo para a reserva.
-          providerDeadline = Math.min(requestDeadline - 10000, Date.now() + (detailedRequest || profile.comprehensive ? (name === "gemini" ? 85000 : 75000) : name === "gemini" ? 35000 : 28000));
-          const result = await ask();
-          activeProvider = name;
-          return { provider: name, result };
-        } catch (error) {
-          unavailableProviders.add(name);
-          errors.push(error);
-          onProgress(label + " indisponível; verificando o próximo provedor…");
-        }
-      }
-      // A interface recebe a causa final apenas se nenhuma fonte de dados puder ser usada.
-      const failure = new Error("Os serviços de IA estão temporariamente indisponíveis.");
-      failure.providerFailures = errors.map((error) => String(error?.message || "").slice(0, 200));
-      throw failure;
+      ].filter(([, name, enabled]) => enabled && !unavailableProviders.has(name));
+      if (activeProvider) providers.sort((a,b) => Number(b[1] === activeProvider) - Number(a[1] === activeProvider));
+      return await new Promise((resolve, reject) => {
+        let next = 0, running = 0, settled = false, timer;
+        const controllers = new Set(), errors = [];
+        const launch = () => {
+          if (settled) return;
+          clearTimeout(timer);
+          if (next >= providers.length) {
+            if (!running) {
+              const failure = new Error("Os serviços de IA estão temporariamente indisponíveis.");
+              failure.providerFailures = errors.map(error => String(error?.message || "").slice(0, 200));
+              reject(failure);
+            }
+            return;
+          }
+          const [label, name, , ask] = providers[next++];
+          const controller = new AbortController();
+          controllers.add(controller); running++;
+          const deadline = Math.min(requestDeadline - 10000, Date.now() + (detailedRequest || profile.comprehensive ? (name === "gemini" ? 85000 : 75000) : (name === "gemini" ? 35000 : 28000)));
+          const context = {
+            timeLeft: () => controller.signal.aborted ? 0 : deadline - Date.now(),
+            signal: ms => AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1000, Math.floor(ms)))])
+          };
+          Promise.resolve().then(() => ask(context)).then(result => {
+            if (settled) return;
+            settled = true; clearTimeout(timer);
+            for (const other of controllers) if (other !== controller) other.abort();
+            activeProvider = name;
+            resolve({ provider: name, result });
+          }, error => {
+            running--; controllers.delete(controller);
+            if (settled) return;
+            unavailableProviders.add(name); errors.push(error);
+            onProgress(label + " indisponível; verificando a próxima opção…");
+            launch();
+          });
+          // Start a reserve only when the preferred provider is slow.
+          if (next < providers.length) timer = setTimeout(launch, detailedRequest || profile.comprehensive ? 18000 : 10000);
+        };
+        launch();
+      });
     }
 
     const consultedResults = [];
