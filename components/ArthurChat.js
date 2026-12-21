@@ -217,7 +217,7 @@ function renderAssistantText(content, chartRequested = false) {
   const lines = formatAnswerPresentation(content).split("\n");
   const rendered = [];
   const isBullet = line => /^\s*(?:[-*•]|\d+[.)])\s+/.test(line);
-  const isHeading = line => /^\s{0,3}#{1,6}\s+/.test(line);
+  const isHeading = line => /^\s{0,3}#{1,6}\s+/.test(line) || /^\s*\*\*[^*\n]{2,100}\*\*\s*$/.test(line);
   const isRule = line => /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line);
   for (let index = 0; index < lines.length;) {
     const line = lines[index];
@@ -230,7 +230,7 @@ function renderAssistantText(content, chartRequested = false) {
     }
     if (isRule(line)) { rendered.push(<hr className="answer-rule" key={"rule-" + index} />); index++; continue; }
     if (isHeading(line)) {
-      rendered.push(<strong className="formatted-heading" key={"heading-" + index}>{renderInline(line.replace(/^\s*#{1,6}\s+/, ""), "heading-" + index)}</strong>);
+      rendered.push(<strong className="formatted-heading" key={"heading-" + index}>{renderInline(line.replace(/^\s*#{1,6}\s+/, "").replace(/^\s*\*\*|\*\*\s*$/g, ""), "heading-" + index)}</strong>);
       index++; continue;
     }
     if (isBullet(line)) {
@@ -249,7 +249,8 @@ function renderAssistantText(content, chartRequested = false) {
     rendered.push(<p className="answer-paragraph" key={"paragraph-" + first}>{renderInline(paragraph.join(" "), "paragraph-" + first)}</p>);
   }
   return <><style jsx global>{`
-    .assistant-bubble .answer-paragraph{margin:0 0 12px;line-height:inherit}
+    .assistant-bubble .answer-paragraph{margin:0 0 14px;line-height:1.7}
+    .assistant-bubble .answer-paragraph:last-child{margin-bottom:0}
     .assistant-bubble .answer-list{margin:6px 0 14px;padding-left:23px}
     .assistant-bubble .answer-list li{padding:2px 0}
     .assistant-bubble .answer-rule{border:0;border-top:1px solid #383a43;margin:16px 0}
@@ -332,6 +333,9 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [customFolders, setCustomFolders] = useState([]);
   const [text, setText] = useState("");
   const [files, setFiles] = useState([]);
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const dragDepth = useRef(0);
+  const dropPreparing = useRef(false);
   const [busy, setBusy] = useState(false);
   const [switching, setSwitching] = useState(true);
   const [progress, setProgress] = useState("");
@@ -576,36 +580,83 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setEditingId(""); setEditingTitle("");
   }
 
-  async function selectFile(event) {
-    const selected = Array.from(event.target.files || []);
+  const documentTypes = {
+    txt:"text/plain", md:"text/markdown", csv:"text/csv",
+    docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  };
+  function fileType(file) {
+    const ext = file.name.split(".").pop().toLowerCase();
+    if (documentTypes[ext]) return documentTypes[ext];
+    if (["image/png","image/jpeg","image/webp","application/pdf"].includes(file.type)) return file.type;
+    return ({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",pdf:"application/pdf"})[ext] || "";
+  }
+  async function prepareFiles(selected, existing = []) {
     setError("");
-    if (!selected.length) return;
-    if (!artMode && selected.length > 1) { setError("Anexe um arquivo por vez neste chat."); event.target.value = ""; return; }
-    if (artMode && files.length + selected.length > 3) { setError("Na conferência, anexe até 3 arquivos por rodada."); event.target.value = ""; return; }
-    if (selected.some((item) => !["image/png", "image/jpeg", "image/webp", "application/pdf"].includes(item.type))) {
-      setError("Use imagens PNG/JPEG/WebP ou PDFs."); event.target.value = ""; return;
+    if (!selected.length) return null;
+    if ((!artMode && selected.length > 1) || (artMode && existing.length + selected.length > 3)) {
+      setError(artMode ? "Na conferência, anexe até 3 arquivos por rodada." : "Anexe um arquivo por vez neste chat."); return null;
     }
-    const totalSize = [...files, ...selected].reduce((sum, item) => sum + (item.raw?.size || item.size || 0), 0);
+    const types = selected.map(fileType);
+    if (types.some(type => !type || (artMode && !["image/png","image/jpeg","image/webp","application/pdf"].includes(type)))) {
+      setError(artMode ? "Use imagens PNG/JPEG/WebP ou PDFs na conferência." : "Use imagens, PDF, TXT, MD, CSV, DOCX ou XLSX."); return null;
+    }
+    const totalSize = [...existing, ...selected].reduce((sum, item) => sum + (item.raw?.size || item.size || 0), 0);
     if (artMode ? totalSize > 12 * 1024 * 1024 : selected[0].size > 3 * 1024 * 1024) {
-      setError(artMode ? "O conjunto de arquivos pode ter até 12 MB por conferência." : "O arquivo deve ter até 3 MB.");
-      event.target.value = ""; return;
+      setError(artMode ? "O conjunto pode ter até 12 MB." : "O arquivo deve ter até 3 MB."); return null;
     }
     try {
-      const prepared = await Promise.all(selected.map(async (item) => {
-        if (artMode) return { raw: item, name: item.name, mimeType: item.type, size: item.size };
+      const prepared = await Promise.all(selected.map(async (item, index) => {
+        const mimeType = types[index];
+        if (artMode) return { raw:item, name:item.name, mimeType, size:item.size };
         const dataUrl = await new Promise((resolve, reject) => {
           const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(item);
         });
-        return { name: item.name, mimeType: item.type, data: String(dataUrl).split(",")[1], size: item.size };
+        return { raw:item, name:item.name, mimeType, data:String(dataUrl).split(",")[1], size:item.size };
       }));
-      const withPreviews = prepared.map((item, index) => {
+      return prepared.map((item, index) => {
         const previewUrl = URL.createObjectURL(selected[index]);
         previewUrls.current.add(previewUrl);
         return { ...item, previewUrl };
       });
-      setFiles((old) => [...old, ...withPreviews]);
-      event.target.value = "";
-    } catch { setError("Não consegui ler esses arquivos."); }
+    } catch { setError("Não consegui ler esses arquivos."); return null; }
+  }
+  async function selectFile(event) {
+    const selected = Array.from(event.target.files || []);
+    event.target.value = "";
+    const prepared = await prepareFiles(selected, artMode ? files : []);
+    if (prepared) setFiles(old => artMode ? [...old, ...prepared] : prepared);
+  }
+  function hasDraggedFiles(event) {
+    return Array.from(event.dataTransfer?.types || []).includes("Files");
+  }
+  function dragEnter(event) {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault(); dragDepth.current++;
+    if (!busy && !switching) setDraggingFiles(true);
+  }
+  function dragOver(event) {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault(); event.dataTransfer.dropEffect = busy || switching ? "none" : "copy";
+  }
+  function dragLeave(event) {
+    if (!hasDraggedFiles(event) && !dragDepth.current) return;
+    event.preventDefault(); dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (!dragDepth.current) setDraggingFiles(false);
+  }
+  async function dropFiles(event) {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault(); event.stopPropagation();
+    dragDepth.current = 0; setDraggingFiles(false);
+    if (busy || switching || listening || transcribing || micStarting || dropPreparing.current) return;
+    const selected = Array.from(event.dataTransfer.files || []);
+    if (!selected.length) return;
+    if (!artMode && files.length) { setError("Remova o anexo atual antes de soltar outro arquivo."); return; }
+    dropPreparing.current = true;
+    try {
+      const prepared = await prepareFiles(selected, artMode ? files : []);
+      if (prepared) await send(artMode ? [...files, ...prepared] : prepared);
+    } finally { dropPreparing.current = false; }
   }
 
   function removeFile(index) {
@@ -643,14 +694,14 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     return finalEvent.payload;
   }
 
-  async function send() {
+  async function send(overrideFiles) {
+    const upload = Array.isArray(overrideFiles) ? overrideFiles : files;
     if (!conversationId) { setHistoryWarning("Abra ou crie um chat antes de enviar."); return; }
     if (listening || transcribing || micStarting) return;
-    const prompt = text.trim() || (files.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
+    const prompt = text.trim() || (upload.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
     if (!prompt || busy || switching) return;
     const started = performance.now();
     workSteps.current = [];
-    const upload = files;
     const fileNames = upload.map((item) => item.name).join(", ");
     const userMessage = { role: "user", content: prompt, fileName: fileNames || null, attachments: upload.map(({ name, mimeType, previewUrl }) => ({ name, mimeType, previewUrl })) };
     setBusy(true); setProgressSteps([]); setProgressOpen(false); reportProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
@@ -670,23 +721,20 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       if (userId) setResponseUserId(userId);
       if (sessionError || !token || !userId) throw new Error("Sua sessão expirou. Entre novamente no Arthur.");
 
-      let attachments = [];
-      let previewStorageWarning = false;
-      for (let index = 0; index < upload.length; index++) {
-        const item = upload[index];
+      const preparedUploads = await Promise.all(upload.map(async (item, index) => {
         reportProgress(`Preparando arquivo ${index + 1} de ${upload.length}…`);
         const safeName = item.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "arquivo";
         const storagePath = `${userId}/${conversationId}/${requestId}-${index}-${safeName}`;
-        // Use the private bucket also used by artwork, with the original user's path.
         const original = item.raw || new Blob([Uint8Array.from(atob(item.data), (char) => char.charCodeAt(0))], { type: item.mimeType });
         const { error: storageError } = await supabase.storage.from("arthur-arte").upload(storagePath, original, {
           contentType: item.mimeType, upsert: false, cacheControl: "3600"
         });
         if (storageError && artMode) throw new Error(`Não consegui guardar o arquivo no Supabase Storage. (${storageError.message})`);
-        if (storageError) previewStorageWarning = true;
-        attachments.push({ filename: item.name, mimeType: item.mimeType, size: item.size,
-          ...(storageError ? {} : { storagePath }), ...(!artMode ? { data: item.data } : {}) });
-      }
+        return { warning: Boolean(storageError), attachment: { filename: item.name, mimeType: item.mimeType, size: item.size,
+          ...(storageError ? {} : { storagePath }), ...(!artMode ? { data: item.data } : {}) } };
+      }));
+      const attachments = preparedUploads.map(item => item.attachment);
+      const previewStorageWarning = preparedUploads.some(item => item.warning);
       if (previewStorageWarning) setHistoryWarning("Não foi possível guardar um anexo para visualização futura. A análise pode continuar.");
 
       const savedUserTurn = await supabase.from("arthur_mensagens").upsert({
@@ -837,7 +885,8 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             {showArchived && (archivedConversations.length ? archivedConversations.map(renderChatRow) : <div className="empty-chats">Nenhum chat arquivado nesta pasta.</div>)}
           </div>
         </aside>
-        <section className={"chat-panel " + (artMode ? "art-panel" : "")}>
+        <section className={"chat-panel " + (artMode ? "art-panel" : "")} onDragEnter={dragEnter} onDragOver={dragOver} onDragLeave={dragLeave} onDrop={dropFiles}>
+          {draggingFiles && <div className="drop-overlay" role="status"><strong>Solte para enviar</strong><span>{artMode ? "Imagens ou PDFs · até 3 arquivos" : "Imagem ou documento · até 3 MB"}</span></div>}
           <div className="mobile-chat-bar">
             <button type="button" className="mobile-history-button" onClick={() => { setMobileModulePickerOpen(false); setMobileSidebarOpen(true); }} aria-label="Abrir histórico de conversas"><span aria-hidden="true">☰</span></button>
             <div className="mobile-picker-wrap">
@@ -903,10 +952,10 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             {error && <div role="alert" className="error-text">{error}</div>}
             <div className="composer-actions">
               <label className="attach-button" htmlFor="arthur-attachment">{artMode ? "＋ Anexar arte / referência" : "📎 Anexar arquivo"}</label>
-              <input id="arthur-attachment" ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple={artMode} onChange={selectFile} disabled={busy || switching} />
+              <input id="arthur-attachment" ref={fileRef} type="file" accept={artMode ? "image/png,image/jpeg,image/webp,application/pdf" : "image/png,image/jpeg,image/webp,application/pdf,.txt,.md,.csv,.docx,.xlsx"} multiple={artMode} onChange={selectFile} disabled={busy || switching} />
               <button type="button" className="send-button" onClick={send} disabled={busy || switching || listening || transcribing || micStarting || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
             </div>
-            <div className="footer-note">{artMode ? "Até 3 arquivos · 12 MB no total. Os anexos ficam privados no Supabase para análise." : "O Arthur mostra as etapas e encerra a consulta com uma resposta ou um erro claro. Imagens e PDFs até 3 MB."}</div>
+            <div className="footer-note">{artMode ? "Até 3 arquivos · 12 MB no total. Os anexos ficam privados no Supabase para análise." : "O Arthur mostra as etapas e encerra a consulta com uma resposta ou um erro claro. Imagens e documentos até 3 MB."}</div>
           </div>
         </section>
       </div>
@@ -939,7 +988,9 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         .rename-row{display:flex;width:100%;gap:4px;padding:3px}
         .rename-row input{min-width:0;flex:1;background:#191a20;color:#f2f2f5;border:1px solid #444650;border-radius:7px;padding:7px;font:inherit;font-size:12px}
         .empty-chats{padding:10px;color:#777984;font-size:12px;line-height:1.5}
-        .chat-panel{display:flex;flex-direction:column;background:#111318}
+        .chat-panel{display:flex;flex-direction:column;background:#111318;position:relative}
+        .drop-overlay{position:absolute;inset:8px;z-index:20;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:2px dashed #6b9bff;border-radius:14px;background:rgba(22,35,60,.94);color:#eef4ff;text-align:center}
+        .drop-overlay strong{font-size:18px}.drop-overlay span{font-size:13px;color:#bcccef}
         .history-warning{padding:10px 14px;background:#332b1b;color:#edd58e;border-bottom:1px solid #514429;font-size:12px}
         .message-list{flex:1;overflow-y:auto;padding:clamp(18px,3vw,34px);display:flex;flex-direction:column;gap:18px;scrollbar-color:#383a42 transparent;scrollbar-width:thin}
         .bubble{max-width:min(820px,88%);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.72;padding:9px 0;border:0;font-size:14px;color:#e4e4e8}
