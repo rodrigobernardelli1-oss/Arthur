@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatAnswerPresentation, formatGroupedFinancialLine } from "../lib/answer-presentation.js";
+import { formatAnswerPresentation, formatGroupedFinancialLine, reconcileFinancialTables } from "../lib/answer-presentation.js";
 import { financialEvidence } from "../lib/answer-evidence.js";
 import { knowledgeTerms, formatKnowledgeAnswer } from "../lib/knowledge-retrieval.js";
 
@@ -27,4 +27,11 @@ test("resposta de contingência não repete aviso genérico", () => {
   const answer = formatKnowledgeAnswer([{conteudo:"Alfa 1.000,00 em aberto",document_date:"2026-11-12"}], ["Alfa"]);
   assert.match(answer, /1.000,00/);
   assert.doesNotMatch(answer, /Esses dados são históricos/);
+});
+
+test("corrige totais aritméticos declarados e menções ao total", () => {
+  const input = "| Nome | Valor | Saldo |\n| --- | ---: | ---: |\n| Alfa | R$ 100,00 | R$ 60,00 |\n| Beta | R$ 200,00 | R$ 80,00 |\n| Total | R$ 300,00 | R$ 130,00 |\n\nSaldo total R$ 130,00.";
+  const output = reconcileFinancialTables(input);
+  assert.match(output, /Total \| R\$ 300,00 \| R\$ 140,00/);
+  assert.match(output, /Saldo total R\$ 140,00/);
 });
