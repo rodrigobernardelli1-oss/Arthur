@@ -1,7 +1,8 @@
+import { formatAnswerPresentation } from "../../../lib/answer-presentation.js";
 import { createClient } from "@supabase/supabase-js";
 import { retrieveConversationHistory, formatConversationAnswer } from "../../../lib/conversation-retrieval.js";
 import { createHash } from "node:crypto";
-import { requestProfile, DOMAIN_SOURCES, packEvidence, historicalEvidence, validateAnswerDates } from "../../../lib/answer-evidence.js";
+import { requestProfile, DOMAIN_SOURCES, packEvidence, historicalEvidence, financialEvidence, validateAnswerDates } from "../../../lib/answer-evidence.js";
 import { knowledgeTerms, retrieveKnowledge, documentDate, cleanKnowledgeContent, formatKnowledgeAnswer } from "../../../lib/knowledge-retrieval";
 
 export const runtime = "nodejs";
@@ -617,7 +618,9 @@ async function handleAgent(request, internalProgress = () => {}) {
       }
     }
     const evidence = packEvidence([...grouped.values()], profile.comprehensive ? 110000 : 50000);
-    const historical = historicalEvidence(knowledge.rows, profile.comprehensive ? 60000 : 24000, profile.comprehensive ? [] : lookupTerms);
+    const historical = profile.domains.includes("financeiro") && knowledge.terms.length
+      ? financialEvidence(knowledge.candidates, knowledge.terms, 60000)
+      : historicalEvidence(knowledge.rows, profile.comprehensive ? 60000 : 24000, profile.comprehensive ? [] : lookupTerms);
     let savedReports=[];
     if (profile.comprehensive && !attachments.length) {
       const folderByDomain={financeiro:FOLDERS[0],producao:FOLDERS[1],logistica:FOLDERS[2],compras:FOLDERS[3],comercial:FOLDERS[4],auditoria:FOLDERS[5],arte:FOLDERS[6]};
@@ -629,6 +632,8 @@ async function handleAgent(request, internalProgress = () => {}) {
     const systemInstruction = `
 ## Conferência e resposta
 Para pedidos abrangentes, construa a resposta a partir das linhas disponíveis e dos documentos relacionados. Organize por assunto e período. Inclua registros individuais, identificadores comerciais, datas, valores, status, totais e divergências pertinentes. Compare as correções mais recentes com a posição anterior, preservando datas-base e separando previsto, realizado e pago. Não trate registros de fontes diferentes como títulos adicionais sem verificar duplicidade. Se houver lacunas ou cobertura incompleta, identifique o que falta e entregue tudo que foi confirmado. Não resuma uma lista solicitada como completa em poucos exemplos. Em produção, relacione OS, cliente, quantidade, etapa e previsão. Em logística, relacione origem, destino, volumes, medidas, peso, custo e situação quando disponíveis. Em finanças, relacione título, favorecido, vencimento, valor, baixa e saldo quando disponíveis. Não invente campos. Compare cada previsão com a data de hoje em São Paulo. Uma previsão futura não está vencida. Data passada por si só não comprova atraso nem situação operacional atual. Nunca apresente a data de hoje como data-base da fonte sem evidência. Identifique a data-base original e correções posteriores. Para perguntas sobre um nome, leia também as linhas próximas no documento e as mensagens anteriores para explicar a que cada valor se refere. Use cálculos verificáveis e ferramentas de soma quando necessário. Se houver uma fonte relevante, investigue antes de concluir que não há informação.
+## Organização das respostas
+Use títulos curtos em negrito, parágrafos separados e tabelas Markdown para listas financeiras com vários títulos. Em listas de ateliês, use uma linha por ateliê e colunas de valor, baixas informadas, saldo e situação quando houver evidência. Mostre pagamentos parciais com data e valor, preserve o valor original e calcule o saldo em centavos. Diferencie títulos distintos do mesmo favorecido e consolide apenas duplicatas identificadas. Não repita o mesmo título em uma tabela e novamente em uma lista. Apresente o total com o escopo e a data da posição. Para cada título, confronte a posição inicial com as correções explícitas posteriores e use a mais recente aplicável. Evite a frase genérica “Esses dados são históricos quando não há confirmação mais recente”. Quando a situação atual não puder ser confirmada, informe a data da posição e a pendência específica junto ao título afetado. Não atribua data atual a um registro antigo nem omita uma divergência relevante.
 ## Ações nos módulos
 Quando o usuário comunicar um fato operacional novo (pagamento, recebimento, frete, mudança de OS, compra, veículo, auditoria ou conferência), consulte primeiro os registros existentes, inclusive registros_operacionais. Se for apenas discussão, hipótese ou pergunta, continue a conversa sem propor gravação. Se houver intenção explícita de lançar ou alterar, ou um fato concreto potencialmente registrável, reúna os dados e use propor_acao para apresentar uma confirmação na interface. Para fatos informados casualmente, pergunte se deseja integrar; a proposta é apenas uma pergunta com botões e não grava até a confirmação. Se o usuário disser não, siga a conversa. Não repita a pergunta para a mesma ação recusada.
 Para “paguei JB Facas”, pesquise financeiro_lancamentos e contas_pagar por fornecedor e referências, inclusive variações. Se houver um único título atual compatível, proponha baixar_financeiro com ID, valor, data e banco. Se houver vários, título apenas histórico, baixa parcial ou dados críticos ausentes, pergunte antes e não invente um lançamento. Se já estiver pago, informe sem duplicar. Para novos títulos, proponha criar_financeiro com tipo, descrição, valor, favorecido e datas conhecidas. Nunca execute pagamento bancário. Não diga salvo antes da confirmação do banco.
@@ -1179,6 +1184,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
       if (!answer) answer=formatKnowledgeAnswer(knowledge.rows,terms) || formatConversationAnswer(conversation.rows,conversation.terms);
       if (!answer) answer="Não consegui confirmar essa informação com segurança nesta tentativa. Informe o nome, a OS ou o período que deseja conferir e tente novamente.";
       else if (results.some(r=>r.error) || knowledge.error) answer+="\n\nA conferência ficou parcial; alguns dados não puderam ser confirmados.";
+      answer = formatAnswerPresentation(answer);
       return json(200,{answer,historySaved:await saveTurn(answer),partial:true});
     }
     let qualityRetry = false;
@@ -1212,7 +1218,7 @@ ${SYSTEM}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em S�
           ? googleParts.map((item) => item.text || "").filter(Boolean).join("\n").trim() || "Não recebi uma resposta."
           : result.output_text || output.filter((item) => item.type === "message").flatMap((item) => item.content || [])
               .filter((part) => part.type === "output_text").map((part) => part.text || "").join("\n").trim() || "Não consegui concluir a resposta nesta tentativa. Tente novamente.";
-        const answer = validateAnswerDates(rawAnswer, todaySaoPaulo());
+        const answer = formatAnswerPresentation(validateAnswerDates(rawAnswer, todaySaoPaulo()));
         const hasEvidence = evidence.sections.some(s=>s.included>0) || historical.length>0 || savedReports.length>0;
         const vague = /^(?:n[aã]o consegui|n[aã]o encontrei|n[aã]o h[aá] (?:dados|informa)|consultei as fontes)/i.test(answer) || (profile.comprehensive && answer.length < 450);
         if (!qualityRetry && !attachments.length && hasEvidence && vague && (profile.comprehensive || lookupTerms.length)) {
@@ -1371,5 +1377,6 @@ export async function POST(request) {
     "X-Accel-Buffering": "no"
   } });
 }
+
 
 
