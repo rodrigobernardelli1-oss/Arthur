@@ -344,7 +344,7 @@ async function latestReport(supabase, folder, userId, message, onProgress) {
   const errors = [];
   const { data: docs, error: docError } = await supabase.from("arthur_base_conhecimento")
     .select("titulo,arquivo_nome,conteudo,criado_em").eq("empresa_id", "MEGA_SUL").eq("ativo", true)
-    .eq("modulo", folder).or("titulo.ilike.%relat%,arquivo_nome.ilike.%relat%,titulo.ilike.%atualiz%,arquivo_nome.ilike.%atualiz%")
+    .eq("modulo", folder).or("titulo.ilike.%relat%,arquivo_nome.ilike.%relat%,titulo.ilike.%atualiz%,arquivo_nome.ilike.%atualiz%,titulo.ilike.%revis%,titulo.ilike.%posicao%,titulo.ilike.%posição%")
     .order("criado_em", { ascending: false }).limit(15);
   if (docError) errors.push("base de conhecimento");
   for (const doc of docs || []) if (String(doc.conteudo || "").trim()) candidates.push({
@@ -368,8 +368,20 @@ async function latestReport(supabase, folder, userId, message, onProgress) {
       candidates.push({ title: "Relatório salvo na conversa", text: body, date: m.criado_em, source: "Histórico do Arthur" });
     }
   }
-  candidates.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.imported || "").localeCompare(String(a.imported || "")));
-  const selected = candidates[0];
+  // Filtra pelo assunto antes de escolher a posição mais recente.
+  const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const generic = new Set(["mais","recente","atual","atualizado","relatorio","resumo","completo","todos","todas","financeiro","hoje","ontem","informacoes","dados"]);
+  const subjects = knowledgeTerms(message).map(normalize).filter(term => !generic.has(term));
+  const matches = value => {
+    const text = normalize(value);
+    return subjects.filter(term => text.includes(term) ||
+      (/^atelie(s)?$/.test(term) && /atelier|atelie/.test(text))).length;
+  };
+  const relevant = subjects.length ? candidates.filter(item => matches(item.title + " " + item.text) > 0) : candidates;
+  relevant.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) ||
+    matches(b.title + " " + b.text) - matches(a.title + " " + a.text) ||
+    String(b.imported || "").localeCompare(String(a.imported || "")));
+  const selected = relevant[0];
   if (!selected) return { report: null, errors };
   return { report: { title: selected.title, content: cleanKnowledgeContent(selected.text).slice(0, 40000),
     date: selected.date || null, source: selected.source, truncated: selected.text.length > 40000 }, errors };
