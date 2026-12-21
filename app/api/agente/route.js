@@ -1286,7 +1286,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
           const lines = paymentAudit.structured.map(row => "- " + [row.fornecedor || row.favorecido || row.descricao || "Título", row.documento, row.valor != null ? Number(row.valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"}) : "", row.status].filter(Boolean).join(" · "));
           const refs = paymentAudit.documents.slice(0,8).map(row => "- **" + row.title + "**\n\n" + row.excerpt);
           const verified = ["**Conferência de vencimentos · " + paymentAudit.date.split("-").reverse().join("/") + "**",
-            "Há referências relacionadas a esta data que precisam ser conciliadas antes de concluir a situação.",
+            hasPaymentEvidence(paymentAudit) ? "Há referências relacionadas a esta data que precisam ser conciliadas antes de concluir a situação." : "Não foi possível confirmar a situação completa desta data nas fontes consultadas.",
             ...(lines.length ? ["**Títulos cadastrados**", lines.join("\n")] : []),
             ...(refs.length ? ["**Referências na programação e nas conversas**", refs.join("\n\n")] : []),
             "Confira as baixas e renegociações dos títulos citados antes de realizar pagamentos.",
