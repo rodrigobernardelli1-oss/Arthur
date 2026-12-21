@@ -9,6 +9,7 @@ import AttachmentPreviews from "./AttachmentPreviews";
 import ResponseControls, { ResponseThinking } from "./ResponseControls";
 import { loadResponseMeta, saveResponseMeta } from "../lib/response-interface";
 import { supabase } from "../lib/supabase";
+import { formatAnswerPresentation } from "../lib/answer-presentation";
 
 function chatLoadError(error) {
   const code=String(error?.code || error?.status || "");
@@ -48,17 +49,27 @@ function isArtworkProviderError(content) {
     /to use free ai gateway credit|add a credit card|insufficient.*credit/i.test(String(content || ""));
 }
 function renderInline(content, keyPrefix) {
-  const parts = String(content || "").split(/(\*\*.+?\*\*)/g).filter((part) => part !== "");
+  const parts = String(content || "").split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g).filter(Boolean);
   return parts.map((part, index) => {
-    const bold = part.match(/^\*\*(.+)\*\*$/s);
-    return bold
-      ? <strong key={keyPrefix + "-bold-" + index}>{bold[1]}</strong>
-      : <span key={keyPrefix + "-text-" + index}>{part}</span>;
+    if (/^\*\*[^*]+\*\*$/.test(part)) return <strong key={keyPrefix + "-" + index}>{part.slice(2,-2)}</strong>;
+    if (/^\*[^*]+\*$/.test(part)) return <em key={keyPrefix + "-" + index}>{part.slice(1,-1)}</em>;
+    if (part.startsWith("`") && part.endsWith("`")) return <code key={keyPrefix + "-" + index}>{part.slice(1,-1)}</code>;
+    return <span key={keyPrefix + "-" + index}>{part}</span>;
   });
 }
 
 function splitMarkdownCells(line) {
-  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+  const cells = [];
+  let cell = "", escaped = false;
+  for (const char of line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "")) {
+    if (escaped) { cell += char; escaped = false; }
+    else if (char === "\\") escaped = true;
+    else if (char === "|") { cells.push(cell.trim()); cell = ""; }
+    else cell += char;
+  }
+  if (escaped) cell += "\\";
+  cells.push(cell.trim());
+  return cells;
 }
 
 function parseMarkdownTable(lines, start) {
@@ -89,7 +100,18 @@ function parseBrazilNumber(value) {
   return negative ? -Math.abs(number) : number;
 }
 
+function tableColumnWidths(headers, rows) {
+  const weights = headers.map((header, index) => {
+    const lengths = rows.map(row => String(row[index] || "").length).sort((a, b) => a - b);
+    const typical = lengths[Math.floor((lengths.length - 1) * 0.75)] || 0;
+    return Math.sqrt(Math.max(8, Math.min(100, Math.max(header.length, typical))));
+  });
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  return weights.map(weight => (weight / total * 100).toFixed(2) + "%");
+}
+
 function MarkdownTable({ headers, rows, chartRequested }) {
+  const widths = tableColumnWidths(headers, rows);
   const candidateColumns = headers.map((header, index) => ({ header, index })).filter(({ header, index }) =>
     index > 0 && !/\b(id|os|documento|nota|nf|boleto|parcela|c[oó]digo|refer[eê]ncia)\b/i.test(header)
   );
@@ -129,32 +151,51 @@ function MarkdownTable({ headers, rows, chartRequested }) {
         })}
       </svg></div>
     </section> : null}
-    <div className="table-wrap"><table className="assistant-table">
+    <div className={`table-wrap ${headers.length >= 4 ? "table-detailed" : "table-compact"}`}><table className="assistant-table">
+      <colgroup>{widths.map((width, index) => <col key={"col-" + index} style={{ width }} />)}</colgroup>
       <thead><tr>{headers.map((header, index) => <th key={"head-" + index}>{renderInline(header, "head-" + index)}</th>)}</tr></thead>
       <tbody>{rows.map((row, rowIndex) => {
         const isTotal = /total|saldo final/i.test(row[0] || "");
-        return <tr className={isTotal ? "total-row" : ""} key={"body-" + rowIndex}>{row.map((cell, cellIndex) => <td key={"cell-" + rowIndex + "-" + cellIndex}>{renderInline(cell, "cell-" + rowIndex + "-" + cellIndex)}</td>)}</tr>;
+        return <tr className={isTotal ? "total-row" : ""} key={"body-" + rowIndex}>{row.map((cell, cellIndex) => <td data-label={headers[cellIndex].replace(/\*\*/g, "")} key={"cell-" + rowIndex + "-" + cellIndex}><span className="cell-content">{renderInline(cell, "cell-" + rowIndex + "-" + cellIndex)}</span></td>)}</tr>;
       })}</tbody>
     </table></div>
   </div>;
 }
 
 function renderAssistantText(content, chartRequested = false) {
-  const lines = String(content || "").split("\n");
+  const lines = formatAnswerPresentation(content).split("\n");
   const rendered = [];
-  for (let index = 0; index < lines.length; index++) {
+  const isBullet = line => /^\s*(?:[-*•]|\d+[.)])\s+/.test(line);
+  const isHeading = line => /^\s{0,3}#{1,6}\s+/.test(line);
+  const isRule = line => /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line);
+  for (let index = 0; index < lines.length;) {
+    const line = lines[index];
+    if (!line.trim()) { index++; continue; }
     const table = parseMarkdownTable(lines, index);
     if (table) {
       rendered.push(<MarkdownTable key={"table-" + index} headers={table.headers} rows={table.rows} chartRequested={chartRequested} />);
-      index = table.end - 1;
+      index = table.end;
       continue;
     }
-    const heading = lines[index].match(/^\s{0,3}#{1,6}\s+(.*)$/);
-    const text = heading ? heading[1] : lines[index];
-    if (index > 0) rendered.push(<br key={"break-" + index} />);
-    rendered.push(heading
-      ? <strong className="formatted-heading" key={"heading-" + index}>{renderInline(text, "heading-" + index)}</strong>
-      : <span key={"line-" + index}>{renderInline(text, "line-" + index)}</span>);
+    if (isRule(line)) { rendered.push(<hr className="answer-rule" key={"rule-" + index} />); index++; continue; }
+    if (isHeading(line)) {
+      rendered.push(<strong className="formatted-heading" key={"heading-" + index}>{renderInline(line.replace(/^\s*#{1,6}\s+/, ""), "heading-" + index)}</strong>);
+      index++; continue;
+    }
+    if (isBullet(line)) {
+      const first = index, ordered = /^\s*\d+[.)]\s+/.test(line), items = [];
+      while (index < lines.length && isBullet(lines[index]) && !parseMarkdownTable(lines, index)) {
+        items.push(<li key={"item-" + index}>{renderInline(lines[index].replace(/^\s*(?:[-*•]|\d+[.)])\s+/, ""), "item-" + index)}</li>);
+        index++;
+      }
+      rendered.push(ordered ? <ol className="answer-list" key={"list-" + first}>{items}</ol> : <ul className="answer-list" key={"list-" + first}>{items}</ul>);
+      continue;
+    }
+    const first = index, paragraph = [];
+    while (index < lines.length && lines[index].trim() && !isHeading(lines[index]) && !isRule(lines[index]) && !isBullet(lines[index]) && !parseMarkdownTable(lines, index)) {
+      paragraph.push(lines[index].trim()); index++;
+    }
+    rendered.push(<p className="answer-paragraph" key={"paragraph-" + first}>{renderInline(paragraph.join(" "), "paragraph-" + first)}</p>);
   }
   return rendered;
 }
@@ -832,7 +873,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         .history-warning{padding:10px 14px;background:#332b1b;color:#edd58e;border-bottom:1px solid #514429;font-size:12px}
         .message-list{flex:1;overflow-y:auto;padding:clamp(18px,3vw,34px);display:flex;flex-direction:column;gap:18px;scrollbar-color:#383a42 transparent;scrollbar-width:thin}
         .bubble{max-width:min(820px,88%);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.72;padding:9px 0;border:0;font-size:14px;color:#e4e4e8}
-        .assistant-bubble{align-self:center;width:min(820px,100%);background:transparent}
+        .assistant-bubble{align-self:center;width:min(820px,100%);min-width:0;background:transparent;white-space:normal}
+        .answer-paragraph{margin:0 0 12px;line-height:inherit}
+        .answer-list{margin:6px 0 14px;padding-left:23px}
+        .answer-list li{padding:2px 0}
+        .answer-rule{border:0;border-top:1px solid #383a43;margin:16px 0}
+        .formatted-heading{display:block;margin:15px 0 8px;font-size:1.05em}
         .user-bubble{align-self:flex-end;max-width:min(720px,82%);background:#24252b;color:#f2f2f4;border:1px solid #303139;border-radius:18px;padding:11px 16px;line-height:1.6}
         .file-name{color:#a7c6d4;font-size:12px;margin-top:7px}
         .working{align-self:center;width:min(820px,100%);display:flex;align-items:flex-start;gap:10px;color:#a7a8b1;padding:8px 0;font-size:12.5px}
@@ -1023,9 +1069,28 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
 
 
         .visual-block{align-self:center;width:100%;max-width:100%;display:flex;flex-direction:column;gap:10px;margin:8px 0 12px}
-        .table-wrap{width:100%;max-width:100%;overflow-x:auto;border:1px solid #30323a;border-radius:12px;background:#15161b;scrollbar-width:thin}
-        .assistant-table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.45}
-        .assistant-table th,.assistant-table td{padding:10px 12px;text-align:left;vertical-align:top;white-space:normal;border-bottom:1px solid #282a31}
+        .table-wrap{width:100%;min-width:0;max-width:100%;container-type:inline-size;border:1px solid #30323a;border-radius:12px;background:#15161b;overflow:hidden}
+        .assistant-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px;line-height:1.5}
+        .assistant-table th,.assistant-table td{padding:10px 12px;text-align:left;vertical-align:top;white-space:normal;overflow-wrap:anywhere;word-break:normal;border-bottom:1px solid #282a31}
+        .cell-content{white-space:normal;overflow-wrap:anywhere}
+        @container (max-width: 680px) {
+          .table-detailed .assistant-table,.table-detailed .assistant-table tbody{display:block;width:100%}
+          .table-detailed .assistant-table colgroup,.table-detailed .assistant-table thead{display:none}
+          .table-detailed .assistant-table tbody tr{display:block;padding:10px 12px;border-bottom:1px solid #30323a}
+          .table-detailed .assistant-table tbody tr:last-child{border-bottom:0}
+          .table-detailed .assistant-table td{display:grid;grid-template-columns:minmax(85px, 29%) minmax(0, 1fr);gap:8px;padding:5px 0;border:0}
+          .table-detailed .assistant-table td::before{content:attr(data-label);font-size:11px;font-weight:600;color:#999ba5;overflow-wrap:anywhere}
+          .table-detailed .assistant-table td:first-child .cell-content{font-weight:650}
+        }
+        @container (max-width: 480px) {
+          .table-compact .assistant-table,.table-compact .assistant-table tbody{display:block;width:100%}
+          .table-compact .assistant-table colgroup,.table-compact .assistant-table thead{display:none}
+          .table-compact .assistant-table tbody tr{display:block;padding:9px 12px;border-bottom:1px solid #30323a}
+          .table-compact .assistant-table tbody tr:last-child{border-bottom:0}
+          .table-compact .assistant-table td{display:grid;grid-template-columns:minmax(75px, 28%) minmax(0, 1fr);gap:8px;padding:4px 0;border:0}
+          .table-compact .assistant-table td::before{content:attr(data-label);font-size:11px;font-weight:600;color:#999ba5}
+        }
+        :global(html[data-theme="light"]) .assistant-table td::before{color:#656874}
         .assistant-table th{position:sticky;top:0;background:#1b1c22;color:#cfd0d6;font-size:10.5px;letter-spacing:.025em;font-weight:650}
         .assistant-table tbody tr:nth-child(even){background:#191a20}
         .assistant-table tbody tr:last-child td{border-bottom:0}
