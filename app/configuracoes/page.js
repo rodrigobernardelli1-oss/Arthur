@@ -198,7 +198,7 @@ export default function Configuracoes() {
 
   return (
     <Shell titulo="Configurações" sub="Preferências, segurança, dados e integrações do Arthur.">
-      <p><a href="/configuracoes/financeiro-total">Reunir históricos no Financeiro Total →</a></p>
+      <p><a href="/configuracoes/financeiro-total">Reunir históricos no Financeiro Total →</a> · <a href="/configuracoes/backups-financeiro">Importar backups financeiros</a></p>
       <div className="settings-page">
         <aside className="settings-nav" aria-label="Seções de configurações">
           {SECTIONS.map(([id, icon, label]) => <button type="button" key={id} className={section === id ? "active" : ""} onClick={() => { setSection(id); setNotice(""); setError(""); if (id === "atualizacoes") markUpdatesRead(); }}>
