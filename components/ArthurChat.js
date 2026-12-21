@@ -6,6 +6,8 @@ import { useChatOrganization, ChatActions, ChatPinMark, ChatOrganizationStyles }
 import { forgetLocalConversation } from "../lib/chat-organization";
 import { PropostasArthur, RegistrosSetor } from "./AcoesArthur";
 import AttachmentPreviews from "./AttachmentPreviews";
+import ChatCreateMenu from "./ChatCreateMenu";
+import {zipToText} from "../lib/zip-chat";
 import ResponseControls, { ResponseThinking } from "./ResponseControls";
 import { loadResponseMeta, saveResponseMeta } from "../lib/response-interface";
 import { supabase } from "../lib/supabase";
@@ -593,6 +595,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
   async function prepareFiles(selected, existing = []) {
     setError("");
+    if (!artMode && selected.length === 1 && /\.zip$/i.test(selected[0].name)) {
+      try {
+        const result=await zipToText(selected[0]); selected=[result.file];
+        if(result.skipped.length) setHistoryWarning("ZIP: textos preparados. PDFs, imagens e outros arquivos internos precisam ser enviados separadamente.");
+      } catch(e) { setError(e.message); return null; }
+    }
     if (!selected.length) return null;
     if ((!artMode && selected.length > 1) || (artMode && existing.length + selected.length > 3)) {
       setError(artMode ? "Na conferência, anexe até 3 arquivos por rodada." : "Anexe um arquivo por vez neste chat."); return null;
@@ -939,7 +947,15 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           <div className={"composer " + (artMode ? "art-composer" : "")}>
             {files.length > 0 && <AttachmentPreviews files={files} onRemove={removeFile} disabled={busy || switching} />}
             <div className="voice-input">
-            <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
+            <textarea value={text} onPaste={async (e)=>{
+              if(artMode || busy || switching) return;
+              const pasted=Array.from(e.clipboardData?.files||[]);
+              if(!pasted.length)return;
+              e.preventDefault();
+              if(files.length){setError("Remova o anexo atual antes de colar outro.");return;}
+              const prepared=await prepareFiles(pasted);
+              if(prepared)setFiles(prepared);
+            }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
               <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
                 {listening ? <span aria-hidden="true">■</span> : <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>}
               </button>
@@ -951,8 +967,9 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             {micError && <div role="alert" className="error-text">{micError}</div>}
             {error && <div role="alert" className="error-text">{error}</div>}
             <div className="composer-actions">
+              {!artMode && <ChatCreateMenu disabled={busy||switching} latest={[...messages].reverse().find(m=>m.role==="assistant")?.content||""} />}
               <label className="attach-button" htmlFor="arthur-attachment">{artMode ? "＋ Anexar arte / referência" : "📎 Anexar arquivo"}</label>
-              <input id="arthur-attachment" ref={fileRef} type="file" accept={artMode ? "image/png,image/jpeg,image/webp,application/pdf" : "image/png,image/jpeg,image/webp,application/pdf,.txt,.md,.csv,.docx,.xlsx"} multiple={artMode} onChange={selectFile} disabled={busy || switching} />
+              <input id="arthur-attachment" ref={fileRef} type="file" accept={artMode ? "image/png,image/jpeg,image/webp,application/pdf" : "image/png,image/jpeg,image/webp,application/pdf,.txt,.md,.csv,.docx,.xlsx,.zip"} multiple={artMode} onChange={selectFile} disabled={busy || switching} />
               <button type="button" className="send-button" onClick={send} disabled={busy || switching || listening || transcribing || micStarting || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
             </div>
             <div className="footer-note">{artMode ? "Até 3 arquivos · 12 MB no total. Os anexos ficam privados no Supabase para análise." : "O Arthur mostra as etapas e encerra a consulta com uma resposta ou um erro claro. Imagens e documentos até 3 MB."}</div>
