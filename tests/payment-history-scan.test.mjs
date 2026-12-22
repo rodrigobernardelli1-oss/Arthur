@@ -1,0 +1,64 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {paymentHistoryIntent, paymentMentions, scanPaymentHistory, formatPaymentHistory,
+  reportedPaymentIntent, reportedPaymentDate, reconcileReportedPayments} from "../lib/payment-history-scan.js";
+
+const today="2026-12-22";
+test("datas e pedidos de pagamento",()=>{
+ for(const [text,from,to] of [
+  ["Quais contas paguei ontem?","2026-12-21","2026-12-21"],
+  ["Me passe os pagamentos de 01/12 a 21/12/2026","2026-12-01","2026-12-21"],
+  ["Quais pagamentos fiz nos últimos 7 dias?","2026-12-16","2026-12-22"]
+ ]){
+  const q=paymentHistoryIntent(text,today);
+  assert.deepEqual([q.from,q.to],[from,to]);assert.deepEqual(q.terms,[]);
+ }
+ assert.equal(paymentHistoryIntent("Paguei Ateliê Fabiana",today),null);
+ assert.equal(reportedPaymentIntent("Não paguei o boleto",today),false);
+ assert.equal(reportedPaymentIntent("Paguei o boleto?",today),false);
+ assert.equal(reportedPaymentIntent("Paguei o posto hoje",today),true);
+ assert.equal(reportedPaymentDate("Paguei boleto com vencimento em 25/12/2026",today),"");
+ assert.equal(reportedPaymentDate("Paguei posto em 18/12/2026",today),"2026-12-18");
+});
+test("relatos e referências mantêm data e não aceitam previsão",()=>{
+ const q=paymentHistoryIntent("Quais pagamentos fiz em 18/12/2026?",today);
+ const row={id:1,papel:"user",criado_em:"2026-12-18T15:00:00Z"};
+ assert.equal(paymentMentions({...row,conteudo:"pago Ateliê Fabiana"},"arthur_mensagens",q).length,1);
+ assert.equal(paymentMentions({...row,conteudo:"não paguei o boleto"},"arthur_mensagens",q).length,0);
+ assert.equal(paymentMentions({...row,conteudo:"vou pagar amanhã"},"arthur_mensagens",q).length,0);
+ assert.equal(paymentMentions({...row,conteudo:"Ateliê Fabiana ✅ baixa informada em 18/12/2026"},"arthur_base_conhecimento",q)[0].date,"2026-12-18");
+});
+function mock(data){
+ const writes=[];
+ class Query {
+  constructor(t){this.t=t;this.filters=[];}
+  select(){return this} eq(k,v){this.filters.push(r=>r[k]===v);return this}
+  in(k,v){this.filters.push(r=>v.includes(r[k]));return this}
+  or(){return this} order(){return this}
+  range(a,b){const rows=(data[this.t]||[]).filter(r=>this.filters.every(f=>f(r)));return Promise.resolve({data:rows.slice(a,b+1),count:rows.length,error:null})}
+  insert(row){writes.push(row);return Promise.resolve({error:null})}
+ }
+ return {from:t=>new Query(t),rpc:async()=>({data:{status:"confirmada"},error:null}),writes};
+}
+test("varre além da primeira página e inclui despesas diversas",async()=>{
+ const db=mock({financeiro_lancamentos:[{id:1,tipo:"conta_pagar",favorecido:"Posto Central",valor:200,status:"pago",data_movimento:"2026-12-18"}],
+  arthur_mensagens:Array.from({length:121},(_,i)=>({id:i+1,usuario_id:"u",papel:"user",conteudo:i===120?"pago Ateliê Fabiana":"vou pagar depois",criado_em:"2026-12-18T15:00:00Z"})),
+  retiradas:[{id:1,data:"2026-12-18",favorecido:"Rodrigo",valor:50}]});
+ const result=await scanPaymentHistory(db,"u",paymentHistoryIntent("Quais pagamentos fiz em 18/12/2026?",today));
+ assert.equal(result.complete,true);assert.equal(result.mentions.length,1);assert.equal(result.rows.length,2);
+ assert.match(formatPaymentHistory(result),/Posto Central/);assert.match(formatPaymentHistory(result),/Ateliê Fabiana/);
+});
+test("baixa somente título único e preserva ambiguidade",async()=>{
+ const db=mock({financeiro_lancamentos:[
+  {id:1,tipo:"conta_pagar",descricao:"Posto Central",favorecido:"Posto Central",valor:200,status:"aberto",atualizado_em:"v1"},
+  {id:2,tipo:"salario",descricao:"João Silva",favorecido:"João Silva",valor:100,status:"aberto",atualizado_em:"v1"},
+  {id:3,tipo:"salario",descricao:"João Silva",favorecido:"João Silva",valor:100,status:"aberto",atualizado_em:"v1"}
+ ]});
+ const result={query:{mode:"reconcile"},rows:[],mentions:[
+  {id:10,kind:"relato",text:"paguei Posto Central R$ 200,00",reported:"2026-12-18"},
+  {id:11,kind:"relato",text:"paguei João Silva R$ 100,00",reported:"2026-12-18"}
+ ]};
+ const r=await reconcileReportedPayments(db,"u",result,x=>x,today);
+ assert.equal(r.saved,1);assert.equal(r.pending,1);assert.equal(db.writes.length,1);
+ assert.equal(db.writes[0].dados.registro_id,"1");assert.equal(db.writes[0].dados.data_assumida,true);
+});
