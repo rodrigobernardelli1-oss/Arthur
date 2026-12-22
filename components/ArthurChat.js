@@ -578,7 +578,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const params=new URLSearchParams(window.location.search);
     const boletoFolder=params.get("pasta")==="boletos";
     const requested = params.get("conversa") || (boletoFolder?list.find(c=>c.pasta==="🧾 Boleto"&&!c.excluir_apos&&!c.arquivado_em)?.id:"");
-    let selectedId = boletoFolder&&!requested?"":preferredId || (list.some((item) => item.id === requested && !item.excluir_apos) ? requested : "") || window.localStorage.getItem(storageKey);
+    let selectedId = boletoFolder&&!requested?"":(list.some((item) => item.id === requested && !item.excluir_apos) ? requested : "") || preferredId || window.localStorage.getItem(storageKey);
     if (lockFolder && !activeList.some((item) => item.id === selectedId && (item.pasta || FOLDERS[0]) === initialFolder)) selectedId = "";
     if (!list.some((item) => item.id === selectedId && !item.excluir_apos)) selectedId = boletoFolder&&!requested?"":lockFolder ? (activeList.find((item) => (item.pasta || FOLDERS[0]) === initialFolder)?.id || "") : (activeList[0]?.id || "");
     if (!selectedId) {
