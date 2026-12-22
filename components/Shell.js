@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { supabase } from "../lib/supabase";
 import { removePushOnLogout } from "../lib/push-client";
+import { AREAS, preLink } from "../lib/pre-lancamentos";
 import PushSoundListener from "./PushSoundListener";
 import { runSavedSync } from "../lib/sector-sync-store";
 export const MODULOS = [
@@ -29,6 +30,7 @@ export default function Shell({ titulo, sub, children, mobileCompact = false }) 
       <PushSoundListener />
       <nav className="menu">
         <h1>Arthur 3.0</h1>
+        <a href={preLink(AREAS.some(([k])=>path==="/"+k)?path.slice(1):null)} className={path==="/pre-lancamentos"?"on":""}>📥 Pré-lançamentos</a>
         {MODULOS.map(([k, n]) => (<a key={k} href={"/" + k} className={path === "/" + k ? "on" : ""}>{n}</a>))}
         <button onClick={async () => { await removePushOnLogout(); await supabase.auth.signOut(); window.location.href = "/login"; }}>Sair</button>
       </nav>
