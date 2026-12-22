@@ -414,6 +414,14 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [editingTitle, setEditingTitle] = useState("");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileModulePickerOpen, setMobileModulePickerOpen] = useState(false);
+  const [desktopPickerOpen,setDesktopPickerOpen]=useState(false);
+  const desktopPickerRef=useRef(null);
+  useEffect(()=>{
+    if(!desktopPickerOpen)return;
+    const close=e=>{if(e.type==="keydown"?e.key==="Escape":!desktopPickerRef.current?.contains(e.target))setDesktopPickerOpen(false);};
+    document.addEventListener("pointerdown",close);document.addEventListener("keydown",close);
+    return()=>{document.removeEventListener("pointerdown",close);document.removeEventListener("keydown",close);};
+  },[desktopPickerOpen]);
   const previewUrls = useRef(new Set());
   function releasePreviews() { previewUrls.current.forEach((url) => URL.revokeObjectURL(url)); previewUrls.current.clear(); }
   const recorderRef = useRef(null);
@@ -916,6 +924,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     </div>;
   }
 
+  const activeFolder=artMode?"🎨 Conferência de Artes":selectedFolder===ALL_FOLDERS
+    ?(conversations.find(c=>c.id===conversationId)?.pasta||FOLDERS[0]):selectedFolder;
   return (
     <Shell titulo={titulo} sub={subtitulo} mobileCompact>
       <ChatOrganizationStyles />
@@ -961,10 +971,20 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         </aside>
         <section className={"chat-panel " + (artMode ? "art-panel" : "")} onDragEnter={dragEnter} onDragOver={dragOver} onDragLeave={dragLeave} onDrop={dropFiles}>
           {draggingFiles && <div className="drop-overlay" role="status"><strong>Solte para anexar ao rascunho</strong><span>O envio acontece só ao clicar em Enviar · até 10 arquivos de 15 MB</span></div>}
+          <div className="desktop-chat-context" ref={desktopPickerRef}>
+            <button type="button" className="desktop-folder-picker" aria-label={"Pasta atual: "+activeFolder}
+              aria-expanded={desktopPickerOpen} onClick={()=>!lockFolder&&setDesktopPickerOpen(v=>!v)} disabled={busy||switching}>
+              <span>{activeFolder}</span>{!lockFolder&&<span aria-hidden="true">⌄</span>}
+            </button>
+            {desktopPickerOpen&&!lockFolder&&<div className="desktop-folder-menu" aria-label="Selecionar pasta">
+              {[...FOLDERS,...customFolders].map(folder=><button key={folder} type="button"
+                className={folder===activeFolder?"selected":""} onClick={()=>{setDesktopPickerOpen(false);void chooseFolder(folder);}}>{folder}</button>)}
+            </div>}
+          </div>
           <div className="mobile-chat-bar">
             <button type="button" className="mobile-history-button" onClick={() => { setMobileModulePickerOpen(false); setMobileSidebarOpen(true); }} aria-label="Abrir histórico de conversas"><span aria-hidden="true">☰</span></button>
             <div className="mobile-picker-wrap">
-              <button type="button" className="mobile-module-picker" onClick={() => setMobileModulePickerOpen((open) => !open)} aria-expanded={mobileModulePickerOpen} aria-label="Escolher módulo ou pasta">{artMode ? "🎨 Conferência de Artes" : selectedFolder} <span aria-hidden="true">⌄</span></button>
+              <button type="button" className="mobile-module-picker" onClick={() => setMobileModulePickerOpen((open) => !open)} aria-expanded={mobileModulePickerOpen} aria-label="Escolher módulo ou pasta">{activeFolder} <span aria-hidden="true">⌄</span></button>
               {mobileModulePickerOpen && !artMode && <div className="mobile-module-menu" role="menu">
                 <button type="button" className="mobile-module-option new-option" onClick={() => createConversation()} disabled={busy || switching}>＋ Nova conversa</button>
                 {[...FOLDERS, ...customFolders].map((folderName) => <button key={folderName} type="button" role="menuitem" className={`mobile-module-option ${selectedFolder === folderName ? "selected" : ""}`} onClick={() => chooseFolder(folderName)} disabled={busy || switching}>{folderName}</button>)}
@@ -1176,6 +1196,14 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         .art-new-chat{border-color:#3a3c43;background:#1c1d22}
         .art-panel .message-list{gap:14px}
         .agent-layout button:focus-visible,.agent-layout input:focus-visible,.agent-layout textarea:focus-visible,.attach-button:focus-visible{outline:2px solid #9a9ca8;outline-offset:2px}
+        .desktop-chat-context{position:relative;flex:none;display:flex;align-items:center;padding:8px 13px;border-bottom:1px solid #282a31;z-index:5}
+        .desktop-folder-picker{display:inline-flex;align-items:center;gap:7px;border:0;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;padding:5px 7px;border-radius:7px;cursor:pointer}
+        .desktop-folder-picker:hover,.desktop-folder-menu button:hover,.desktop-folder-menu button.selected{background:#8882}
+        .desktop-folder-picker span+span{opacity:.65}
+        .desktop-folder-menu{position:absolute;top:calc(100% - 3px);left:13px;min-width:235px;max-height:55vh;overflow:auto;background:#1b1d24;color:#eee;border:1px solid #444650;border-radius:12px;box-shadow:0 10px 30px #0005;padding:5px}
+        .desktop-folder-menu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:9px;border-radius:7px;font:inherit;font-size:13px;cursor:pointer}
+        :global(html[data-theme="light"]) .desktop-folder-menu{background:#fff;color:#25262c;border-color:#dedfe4}
+        :global(html[data-theme="light"]) .desktop-chat-context{border-color:#e2e4e8}
         .mobile-chat-bar,.mobile-sidebar-overlay{display:none}
         .mobile-module-menu,.mobile-empty-state{display:none}
         .mobile-picker-wrap{position:relative;flex:1;min-width:0;display:flex;justify-content:center}
@@ -1187,6 +1215,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         @media(max-width:900px){.agent-layout{grid-template-columns:220px minmax(0,1fr);gap:9px}}
         @media(max-width:900px){.agent-layout{grid-template-columns:220px minmax(0,1fr);gap:9px}}
         @media(max-width:760px){
+          .desktop-chat-context{display:none}
           .voice-input{display:block;min-width:0;width:100%}.voice-input .voice-button{display:grid!important;place-items:center;z-index:2;right:8px;bottom:10px;width:38px;height:38px;background:var(--panel-soft,#292b32);color:var(--text,#eee)}.voice-input textarea{padding-right:54px!important}
           .agent-layout{position:relative;display:block;width:100%;height:calc(100dvh - 150px);min-height:360px;max-height:calc(100dvh - 125px);grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);gap:0;overflow:visible}
           .chat-sidebar{display:none;position:fixed;left:8px;top:max(58px,env(safe-area-inset-top));bottom:max(10px,env(safe-area-inset-bottom));width:min(88vw,320px);max-height:none;height:auto;padding:10px;z-index:41;border-radius:13px;box-shadow:0 18px 50px #0008}
@@ -1197,7 +1226,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           .mobile-chat-bar button{height:31px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #34363e;border-radius:8px;background:#191a20;color:#e5e5e9;padding:0 9px;font-size:11px}
           .mobile-chat-bar .mobile-history-button{flex:none}
           .mobile-chat-bar .mobile-history-button{width:34px;padding:0;font-size:17px;border:0;background:transparent}
-          .mobile-picker-wrap{flex:1;display:flex;justify-content:center;min-width:0}
+          .mobile-picker-wrap{flex:1;display:flex;justify-content:flex-start;min-width:0}
           .mobile-chat-bar .mobile-module-picker{max-width:min(60vw,300px);height:34px;display:flex;gap:7px;align-items:center;justify-content:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:transparent;border:0;color:var(--text);font-size:13px;font-weight:600;padding:0 8px}
           .mobile-chat-bar .mobile-module-picker span{color:var(--muted);font-size:16px}
           .mobile-module-menu{display:block;position:absolute;top:calc(100% + 7px);left:50%;transform:translateX(-50%);width:min(88vw,340px);max-height:min(60dvh,430px);overflow:auto;z-index:60;padding:7px;background:#17181e;border:1px solid #383a42;border-radius:14px;box-shadow:0 18px 52px #0009}
