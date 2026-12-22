@@ -13,6 +13,17 @@ export async function POST(req){
    const threads=checked(await db.from(C).select("*").order("criado_em",{ascending:false})).filter(t=>t.usuario_id!==user.id);
    return ok({staff,threads});
   }
+  if(b.action==="unread"){
+   const threads=staff?checked(await db.from(C).select("id,nome,usuario_id").neq("usuario_id",user.id)): [await ownThread(ctx)];
+   const ids=threads.map(t=>t.id);
+   if(!ids.length)return ok({count:0,latest:null});
+   const origin=staff?"usuario":"suporte";
+   const result=await db.from(M).select("id,conversa_id,texto,arquivos,criado_em",{count:"exact"}).in("conversa_id",ids).eq("origem",origin).is("visto_em",null).order("criado_em",{ascending:false}).order("id",{ascending:false}).limit(1);
+   const rows=checked(result);
+   const latest=rows[0]||null;
+   if(latest)latest.nome=staff?(threads.find(t=>t.id===latest.conversa_id)?.nome||"Usuário"):"Suporte Arthur";
+   return ok({count:result.count||0,latest});
+  }
   if(b.action==="presence"){
    checked(await db.from(P).upsert({usuario_id:user.id,visto_em:now,suporte:staff,digitando_ate:b.typing?new Date(Date.now()+8000).toISOString():null}));
    return ok({done:true});
