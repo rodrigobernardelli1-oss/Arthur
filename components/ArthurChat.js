@@ -460,7 +460,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.text) throw new Error(result.error || "Não consegui transcrever. Tente novamente.");
       if (!mountedRef.current) return;
-      setText((previous) => (previous.trimEnd() + " " + result.text.trim()).trimStart().slice(0, 5000));
+      setText((previous) => (previous.trimEnd() + " " + result.text.trim()).trimStart());
       audioRef.current = null;
     } catch (err) { if (mountedRef.current) setMicError(err.message || "Falha na transcrição."); }
     finally { if (mountedRef.current) setTranscribing(false); }
@@ -789,7 +789,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const userMessage = { role: "user", timestamp:new Date().toISOString(), content: prompt, fileName: fileNames || null, attachments: upload.map(({ name, mimeType, previewUrl }) => ({ name, mimeType, previewUrl })) };
     setJobStarted(new Date().toISOString());
     setBusy(true); setProgressSteps([]); setProgressOpen(false); reportProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
-    const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo(s) anexado(s): ${m.fileName}]` : m.content }));
+    const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: (m.fileName ? `${m.content} [arquivo(s) anexado(s): ${m.fileName}]` : m.content).slice(0, 2000) }));
     setMessages((old) => [...old, userMessage]); setText("");
     setFiles([]); if (fileRef.current) fileRef.current.value = "";
     const requestId = newId();
@@ -805,6 +805,16 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       if (userId) setResponseUserId(userId);
       if (sessionError || !token || !userId) throw new Error("Sua sessão expirou. Entre novamente no Arthur.");
 
+      // Textos extensos seguem pelo Storage para não exceder o limite HTTP da função.
+      let messageStoragePath = "";
+      if (new TextEncoder().encode(prompt).length > 24000) {
+        messageStoragePath = `${userId}/${conversationId}/${requestId}-mensagem.txt`;
+        const {error: textError} = await supabase.storage.from("arthur-anexos").upload(
+          messageStoragePath, new Blob([prompt], {type:"text/plain;charset=utf-8"}),
+          {contentType:"text/plain;charset=utf-8",upsert:false}
+        );
+        if (textError) throw new Error("Não consegui guardar o texto completo. Sua mensagem continua no campo para tentar novamente.");
+      }
       const preparedUploads = await Promise.all(upload.map(async (item, index) => {
         if(item.storagePath && !item.raw) return {attachment:{filename:item.name,mimeType:item.mimeType,storagePath:item.storagePath,storageBucket:item.storageBucket}};
         reportProgress(`Preparando arquivo ${index+1} de ${upload.length}…`);
@@ -823,12 +833,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         id: conversationId, usuario_id: userId, titulo: conversationTitle, pasta: folderName, atualizado_em: new Date().toISOString()
       }, { onConflict: "id" });
       if (savedUserTurn.error || savedConversation.error) {
-        setHistoryWarning("Sua mensagem está sendo consultada, mas ainda não consegui salvá-la no histórico. Confira a migração do Supabase.");
+        throw new Error("Não consegui salvar a mensagem completa no histórico. O texto foi mantido no campo para você tentar novamente.");
       } else {
         setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item));
       }
       const response=await fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
-        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:prompt,history:previous,attachments,outputMode:outputMode || (/\b(?:gerar|gere|crie|criar|faça|fazer|mande|enviar|envie|relatório|relatorio)\b/i.test(prompt) && /\bpdf\b/i.test(prompt) ? "pdf" : "")}})});
+        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:messageStoragePath?"Texto extenso enviado":prompt,messageStoragePath:messageStoragePath||undefined,history:previous,attachments,outputMode:outputMode || (/\b(?:gerar|gere|crie|criar|faça|fazer|mande|enviar|envie|relatório|relatorio)\b/i.test(prompt) && /\bpdf\b/i.test(prompt) ? "pdf" : "")}})});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||"Não consegui iniciar a consulta.");
       if(editRequest){
@@ -1058,7 +1068,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               e.preventDefault();
               
               await stageFiles(pasted);
-            }} onChange={(e) => setText(e.target.value)} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
+            }} onChange={(e) => setText(e.target.value)} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} disabled={busy || switching} />
               <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
                 {listening ? <span aria-hidden="true">■</span> : <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>}
               </button>
