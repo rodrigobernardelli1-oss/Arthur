@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Shell from "./Shell";
+import BuscarArthur from "./BuscarArthur";
+import {BUSCA_PASTA} from "../lib/busca-arthur";
 import {MessageTime,ThinkingClock} from "./ChatTiming";
 import {elapsedSeconds} from "../lib/chat-tempos";
 import { preLink } from "../lib/pre-lancamentos";
@@ -337,9 +339,21 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setResponseMeta((old) => ({ ...old, [requestId]: { ...old[requestId], ...patch, conversationId: conversation, updatedAt: Date.now() } }));
     return saveResponseMeta(uid, requestId, conversation, patch);
   }
+  const searchJumpDone=useRef(false);
+  useEffect(()=>{
+    if(searchJumpDone.current||!conversationId||!messages.length)return;
+    const params=new URLSearchParams(window.location.search);
+    const target=params.get("mensagem"), requested=params.get("conversa");
+    if(!target||requested!==conversationId)return;
+    const index=messages.findIndex(m=>String(m.id)===target);
+    if(index<0)return;
+    if(index<messages.length-visibleCount){setVisibleCount(messages.length-index);return;}
+    const el=document.getElementById("mensagem-"+target);
+    if(el){el.scrollIntoView({block:"center",behavior:"smooth"});searchJumpDone.current=true;}
+  },[conversationId,messages,visibleCount]);
   useEffect(() => {
     if (!jumpRequest) return;
-    const element = document.getElementById("response-" + jumpRequest);
+    const element = document.getElementById("response-" + jumpRequest) || document.getElementById("mensagem-" + (messages.find(m=>m.requestId===jumpRequest)?.id||""));
     if (element) { element.scrollIntoView({ block: "center", behavior: "smooth" }); setJumpRequest(""); }
     else {
       const index=messages.findIndex(m=>m.requestId===jumpRequest);
@@ -523,7 +537,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
       const stored = (Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
       const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath, storageBucket: item.storageBucket }));
-      return { role: row.papel, timestamp:row.criado_em, seconds:jobTimes.get(row.request_id), requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
+      return { id:row.id, role: row.papel, timestamp:row.criado_em, seconds:jobTimes.get(row.request_id), requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
     }));
   }, []);
 
@@ -552,9 +566,9 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setCustomFolders(extraFolders);
     setConversations(list);
     const requested = new URLSearchParams(window.location.search).get("conversa");
-    let selectedId = preferredId || (activeList.some((item) => item.id === requested) ? requested : "") || window.localStorage.getItem(storageKey);
+    let selectedId = preferredId || (list.some((item) => item.id === requested && !item.excluir_apos) ? requested : "") || window.localStorage.getItem(storageKey);
     if (lockFolder && !activeList.some((item) => item.id === selectedId && (item.pasta || FOLDERS[0]) === initialFolder)) selectedId = "";
-    if (!activeList.some((item) => item.id === selectedId)) selectedId = lockFolder ? (activeList.find((item) => (item.pasta || FOLDERS[0]) === initialFolder)?.id || "") : (activeList[0]?.id || "");
+    if (!list.some((item) => item.id === selectedId && !item.excluir_apos)) selectedId = lockFolder ? (activeList.find((item) => (item.pasta || FOLDERS[0]) === initialFolder)?.id || "") : (activeList[0]?.id || "");
     if (!selectedId) {
       selectedId = newId();
       const newFolder = lockFolder ? initialFolder : FOLDERS[0];
@@ -586,7 +600,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     return () => { active = false; };
   }, [refreshConversations,chatReload]);
 
-  async function createConversation(folderName = lockFolder ? initialFolder : (selectedFolder === ALL_FOLDERS ? FOLDERS[0] : selectedFolder)) {
+  async function createConversation(folderName = lockFolder ? initialFolder : ([ALL_FOLDERS,BUSCA_PASTA].includes(selectedFolder) ? FOLDERS[0] : selectedFolder)) {
     if (busy || switching) return;
     setError(""); setHistoryWarning("");
     const id = newId();
@@ -621,6 +635,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
 
   async function chooseFolder(folderName) {
     if (lockFolder) return;
+    if(folderName===BUSCA_PASTA){setSelectedFolder(BUSCA_PASTA);setMobileModulePickerOpen(false);setMobileSidebarOpen(false);return;}
     setSelectedFolder(folderName); setMobileModulePickerOpen(false); setShowArchived(false);
     if (folderName === ALL_FOLDERS) { setMobileSidebarOpen(false); return; }    const latest = conversations.find((item) => !item.arquivado_em && !item.excluir_apos && (item.pasta || FOLDERS[0]) === folderName);
     if (latest) await openConversation(latest.id);
@@ -928,6 +943,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           <div className="folder-list">
             <button type="button" className={`folder-item ${selectedFolder === ALL_FOLDERS ? "active" : ""}`} onClick={() => chooseFolder(ALL_FOLDERS)} disabled={busy || switching}>Todas as pastas</button>
             {[...FOLDERS, ...customFolders].map((folderName) => <button key={folderName} type="button" className={`folder-item ${selectedFolder === folderName ? "active" : ""}`} onClick={() => chooseFolder(folderName)} disabled={busy || switching}>{folderName}</button>)}
+            <button type="button" className={`folder-item ${selectedFolder===BUSCA_PASTA?"active":""}`} onClick={()=>chooseFolder(BUSCA_PASTA)} disabled={busy||switching}>{BUSCA_PASTA}</button>
           </div></> : <div className="chat-list-label">Histórico de conferências</div>}
           {!lockFolder && <div className="chat-list-label">Seus chats</div>}
           <div className="chat-list">
@@ -948,11 +964,13 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               {mobileModulePickerOpen && !artMode && <div className="mobile-module-menu" role="menu">
                 <button type="button" className="mobile-module-option new-option" onClick={() => createConversation()} disabled={busy || switching}>＋ Nova conversa</button>
                 {[...FOLDERS, ...customFolders].map((folderName) => <button key={folderName} type="button" role="menuitem" className={`mobile-module-option ${selectedFolder === folderName ? "selected" : ""}`} onClick={() => chooseFolder(folderName)} disabled={busy || switching}>{folderName}</button>)}
+                <button type="button" className={`mobile-module-option ${selectedFolder===BUSCA_PASTA?"selected":""}`} onClick={()=>chooseFolder(BUSCA_PASTA)} disabled={busy||switching}>{BUSCA_PASTA}</button>
                 <a className="mobile-module-option" href="/configuracoes" onClick={()=>setMobileModulePickerOpen(false)}>⚙ Configurações</a>
               </div>}
             </div>
             <button type="button" className="mobile-new-chat" onClick={() => createConversation()} disabled={busy || switching} aria-label={artMode ? "Nova conferência" : "Nova conversa"}>＋</button>
           </div>
+          {selectedFolder===BUSCA_PASTA ? <BuscarArthur/> : <>
           {selectedFolder === "📥 Pré-lançamento" && <div className="pre-chat-intro">
             <div><strong>📥 Pré-lançamento</strong><p>Converse com Arthur para preparar lançamentos de qualquer módulo. Confira a proposta e confirme quando estiver pronto.</p></div>
             <a href={preLink(null)}>Ver propostas</a>
@@ -979,7 +997,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               const index=Math.max(0,messages.length-visibleCount)+localIndex;
               const artworkFailure = artMode && message.role === "assistant" && index > 0 && isArtworkProviderError(message.content);
               const artworkResult = artMode && message.role === "assistant" && index > 0 && !artworkFailure;
-              return <div id={message.role === "assistant" && message.requestId ? "response-" + message.requestId : undefined} key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
+              return <div id={message.id!=null?"mensagem-"+message.id:message.role === "assistant" && message.requestId ? "response-" + message.requestId : undefined} key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
                 <MessageTime value={message.timestamp} />
                 {message.role === "assistant" && <ResponseThinking meta={{...(responseMeta[message.requestId] || {}),...(message.seconds!=null?{seconds:message.seconds}:{})}} />}
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
@@ -1031,6 +1049,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             </div>
             <div className="footer-note">Até 10 arquivos de 15 MB cada · Enter cria um parágrafo · Ctrl/⌘ + Enter envia</div>
           </div>
+          </>}
         </section>
       </div>
       <style jsx>{`
