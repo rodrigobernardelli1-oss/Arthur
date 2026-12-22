@@ -6,10 +6,11 @@ function download(blob,name){
  const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();
  setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
-export default function ChatCreateMenu({latest="",disabled=false}){
+export default function ChatCreateMenu({latest="",disabled=false,onSelect}){
  const [menu,setMenu]=useState(false),[mode,setMode]=useState(""),[title,setTitle]=useState(""),[body,setBody]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[image,setImage]=useState("");
  const dialog=useRef(null);
  function open(kind){
+  if(onSelect){setMenu(false);onSelect(kind);return;}
   setMenu(false);setMode(kind);setTitle(kind==="pdf"?"Relatório Mega Sul":"");setBody(kind==="pdf"?latest:"");setError("");setImage("");dialog.current?.showModal();
  }
  async function generate(){

@@ -433,20 +433,22 @@ async function handleAgent(request, internalProgress = () => {}) {
     const message = typeof body.message === "string" ? body.message.trim() : "";
     if (!message || message.length > 5000) return json(400, { error: "Escreva uma mensagem de até 5.000 caracteres." });
     const submittedAttachments = Array.isArray(body.attachments) ? body.attachments : (body.attachment ? [body.attachment] : []);
-    if (submittedAttachments.length > 3) return json(400, { error: "Envie no máximo 3 arquivos por conferência." });
+    if (submittedAttachments.length > 10) return json(400, { error: "Envie no máximo 10 arquivos." });
     let attachments = submittedAttachments.map((item) => ({
       filename: String(item?.filename || "anexo").slice(0, 200),
       mimeType: attachmentType(item?.filename, item?.mimeType),
       size: Number(item?.size || 0),
       data: typeof item?.data === "string" ? item.data : "",
-      storagePath: typeof item?.storagePath === "string" ? item.storagePath : ""
+      storagePath: typeof item?.storagePath === "string" ? item.storagePath : "",
+      storageBucket: item?.storageBucket === "arthur-anexos" ? "arthur-anexos" : "arthur-arte"
     }));
     const allowedAttachmentTypes = ["image/png", "image/jpeg", "image/webp", "application/pdf", ...DOCUMENT_TYPES];
     if (attachments.some((item) => !allowedAttachmentTypes.includes(item.mimeType) || (!item.storagePath && !item.data) || (item.data && item.data.length > 4_000_000))) {
       return json(400, { error: "Anexe uma imagem, PDF ou documento TXT, MD, CSV, DOCX ou XLSX válido." });
     }
+    if (attachments.some(item => item.size > 15 * 1024 * 1024)) return json(413, { error: "Cada arquivo pode ter até 15 MB." });
     const declaredBytes = attachments.reduce((total, item) => total + (item.size || Math.ceil(item.data.length * 3 / 4)), 0);
-    if (declaredBytes > 12 * 1024 * 1024) return json(413, { error: "O conjunto de anexos pode ter até 12 MB por conferência." });
+    if (declaredBytes > 150 * 1024 * 1024) return json(413, { error: "O conjunto de anexos pode ter até 150 MB." });
     const conversationId = typeof body.conversationId === "string" && /^[0-9a-f-]{36}$/i.test(body.conversationId) ? body.conversationId : null;
     const { data: customModuleRows, error: customModuleError } = FOLDERS.includes(body.folder) ? {data: [], error: null} : await supabase.from("arthur_modulos").select("nome,icone").limit(100);
     const customFolders = customModuleError ? [] : (customModuleRows || []).map((item) => `${item.icone || "📁"} ${item.nome}`);
@@ -462,11 +464,11 @@ async function handleAgent(request, internalProgress = () => {}) {
         throw new Error("O arquivo de arte não pertence à sua sessão.");
       }
       if (item.data) return item;
-      const { data: fileBlob, error: storageError } = await supabase.storage.from("arthur-arte").download(item.storagePath);
+      const { data: fileBlob, error: storageError } = await supabase.storage.from(item.storageBucket).download(item.storagePath);
       if (storageError || !fileBlob) {
         throw new Error("Não consegui abrir o anexo privado no Supabase Storage. Confira se o script de armazenamento de artes foi executado.");
       }
-      if (fileBlob.size > 12 * 1024 * 1024) throw new Error("Cada arquivo da conferência deve ter até 12 MB.");
+      if (fileBlob.size > 15 * 1024 * 1024) throw new Error("Cada arquivo deve ter até 15 MB.");
       return { ...item, size: fileBlob.size, data: Buffer.from(await fileBlob.arrayBuffer()).toString("base64") };
     }));
     if (folder === "🎨 Conferência de Artes" && attachments.some(item => DOCUMENT_TYPES.includes(item.mimeType))) {
@@ -478,7 +480,7 @@ async function handleAgent(request, internalProgress = () => {}) {
       }
     } catch (error) { return json(400, { error: error.message || "Não consegui ler o documento." }); }
     const actualBytes = attachments.reduce((total, item) => total + (item.size || Math.ceil(item.data.length * 3 / 4)), 0);
-    if (actualBytes > 12 * 1024 * 1024) return json(413, { error: "O conjunto de arquivos pode ter até 12 MB por conferência." });
+    if (actualBytes > 150 * 1024 * 1024) return json(413, { error: "O conjunto de arquivos pode ter até 150 MB." });
     if (attachments.length && folder === "🎨 Conferência de Artes") onProgress("Separando arte final, gabarito e referências…");
 
     const detailedRequest = attachments.length > 0 || message.trim().split(/\s+/).length >= 7 || /\b(relat[oó]rio|an[aá]lise|analisar|proje[cç][aã]o|compar[ae]|concilia|completo|programa[cç][aã]o|fluxo de caixa|recomend[ae]|decid[ae]|melhor|divid|devo|devendo|pagar|pagamento|receber|recebimento|caixa|saldo|sal[aá]rio|folha|funcion[aá]rio|venciment|fornecedor|cliente|ordem|produ[cç][aã]o|compras|estoque|auditoria)\b/i.test(message);
@@ -659,6 +661,8 @@ async function handleAgent(request, internalProgress = () => {}) {
     const operationalText=JSON.stringify(evidence);
     const historicalText=JSON.stringify(historical);
     const systemInstruction = `
+${body.outputMode === "pdf" ? "Prepare o conteúdo completo do relatório solicitado para exportação em PDF. Organize título, períodos, valores e totais verificáveis. Não diga que o arquivo foi gerado." : ""}
+
 ## Conferência e resposta
 Para perguntas de boletos ou contas por dia, confira a auditoria de vencimentos abaixo antes de responder. Considere contas cadastradas, programação e baixas posteriores, inclusive valores registrados em conversas. Diferencie título aberto, provisão, renegociação e pagamento confirmado. Uma consulta vazia em uma tabela não comprova ausência de obrigações. Referências em documentos ou conversas exigem conferir vínculo e data. Se houver evidência relacionada, apresente-a com a situação precisa e não abra a resposta com uma negativa geral. Se a cobertura falhou ou foi limitada, indique a fonte e a pendência específica. Nunca conclua ausência de dívidas apenas por falta de boletos cadastrados.
 Em todos os módulos, organize respostas com parágrafos curtos separados por linha em branco. Use títulos curtos em negrito quando houver seções, listas com um item por linha e tabelas quando houver comparação de registros. Separe totais, situação e pendências. Evite linhas de texto corrido com vários nomes e valores. Para respostas simples, responda diretamente. Preserve todos os dados solicitados e as ressalvas necessárias.
@@ -692,6 +696,10 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
 
     async function saveTurn(answer, options = {}) {
       if (!conversationId) return false;
+      if (body.jobId) {
+        const {data:job} = await supabase.from("arthur_chat_jobs").select("status").eq("id",body.jobId).eq("usuario_id",authData.user.id).maybeSingle();
+        if (job?.status !== "running" || request.signal.aborted) return false;
+      }
       const conversationTitle = String(body.conversationTitle || "").trim();
       const title = !conversationTitle || conversationTitle === "Nova conversa" ? message.slice(0, 72) : conversationTitle.slice(0, 100);
       const { error: conversationError } = await supabase.from("arthur_conversas").upsert({
@@ -700,7 +708,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
       if (conversationError) console.error("Conversa Arthur não salva:", conversationError.code, conversationError.message);
       onProgress("Salvando esta conversa…");
       const { error } = await supabase.from("arthur_mensagens").upsert([
-        { conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: message, anexo: attachments.length ? attachments.map((attachment) => ({ filename: attachment.filename, mimeType: attachment.mimeType, storagePath: attachment.storagePath || null })) : null },
+        { conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: message, anexo: attachments.length ? attachments.map((attachment) => ({ filename: attachment.filename, mimeType: attachment.mimeType, storagePath: attachment.storagePath || null, storageBucket: attachment.storageBucket })) : null },
         { conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: answer }
       ], { onConflict: "request_id,papel", ignoreDuplicates: true });
       if (error) console.error("Histórico Arthur não salvo:", error.code, error.message);

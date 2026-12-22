@@ -1,11 +1,13 @@
 "use client";
 import { useState } from "react";
+import {makeMegaSulPdf} from "../lib/mega-sul-pdf";
 
 const paths = {
   copy: <><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/></>,
   share: <><path d="M12 16V3m-5 5 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></>,
   pin: <><path d="m15 3 6 6-3 1-4 5-1 4-8-8 4-1 5-4z"/><path d="m9 15-6 6"/></>,
   save: <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/>,
+  pdf: <><path d="M6 3h8l5 5v13H6zM14 3v6h5"/><path d="M9 15h7m-7 3h5"/></>,
   download: <><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v3h16v-3"/></>,
   chevron: <path d="m9 6 6 6-6 6"/>
 };
@@ -22,7 +24,7 @@ async function copyText(text) {
   field.select(); const ok = document.execCommand("copy"); field.remove();
   if (!ok) throw new Error("copy");
 }
-export default function ResponseControls({ content, meta = {}, onChange }) {
+export default function ResponseControls({ content, meta = {}, onChange, outputMode }) {
   const [notice, setNotice] = useState("");
   async function copy() {
     try { await copyText(plain(content)); setNotice("Copiado"); }
@@ -44,14 +46,20 @@ export default function ResponseControls({ content, meta = {}, onChange }) {
     const link = document.createElement("a"); link.href = url; link.download = "resposta-arthur.txt"; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000); setNotice("Download preparado");
   }
+  function downloadPdf(){
+    const blob=makeMegaSulPdf(content,"Relatório Mega Sul");
+    const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="MegaSul-relatorio.pdf";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);setNotice("PDF preparado");
+  }
   const actions = [
     ["copy", "Copiar mensagem", copy, false], ["share", "Compartilhar", share, false],
     ["pin", meta.pinned ? "Desafixar mensagem" : "Fixar mensagem", () => toggle("pinned"), !!meta.pinned],
     ["save", meta.saved ? "Remover dos salvos" : "Salvar mensagem", () => toggle("saved"), !!meta.saved],
-    ["download", "Baixar resposta", download, false]
+    ["download", "Baixar resposta", download, false], ["pdf","Gerar e baixar PDF",downloadPdf,false]
   ];
   return <div className="response-controls">
     <div className="response-actions" aria-label="Ações da resposta">
+      {outputMode === "pdf" && <button type="button" title="Baixar relatório PDF" aria-label="Baixar relatório PDF" onClick={downloadPdf}><Icon name="pdf"/></button>}
       {actions.map(([icon, label, action, active]) => <button key={icon} type="button" title={label} aria-label={label} aria-pressed={icon === "pin" || icon === "save" ? active : undefined} className={active ? "selected" : ""} onClick={action}><Icon name={icon}/></button>)}
       {notice && <span className="response-notice" role="status">{notice}</span>}
     </div>
