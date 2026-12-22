@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Shell from "./Shell";
+import { areaFromFolder, preLink } from "../lib/pre-lancamentos";
 import { useChatOrganization, ChatActions, ChatPinMark, ChatOrganizationStyles } from "./ChatOrganization";
 import { forgetLocalConversation } from "../lib/chat-organization";
 import { PropostasArthur, RegistrosSetor } from "./AcoesArthur";
@@ -369,6 +370,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [draggingFiles, setDraggingFiles] = useState(false);
   const dragDepth = useRef(0);
   const dropPreparing = useRef(false);
+  const [preparingFiles,setPreparingFiles]=useState(false);
   const [busy, setBusy] = useState(false);
   const [activeJob, setActiveJob] = useState("");
   const [outputMode,setOutputMode]=useState("");
@@ -664,10 +666,17 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       });
     } catch(e) { setError(e.message || "Não consegui abrir os arquivos."); return null; }
   }
+  async function stageFiles(selected) {
+    if (!selected.length || dropPreparing.current || busy || switching) return;
+    dropPreparing.current=true; setPreparingFiles(true);
+    try {
+      const prepared=await prepareFiles(selected,files);
+      if(prepared) setFiles(old=>[...old,...prepared]);
+    } finally { dropPreparing.current=false; setPreparingFiles(false); }
+  }
   async function selectFile(event) {
     const selected=Array.from(event.target.files || []); event.target.value="";
-    const prepared=await prepareFiles(selected,files);
-    if(prepared) setFiles(old=>[...old,...prepared]);
+    await stageFiles(selected);
   }
   function hasDraggedFiles(event) {
     return Array.from(event.dataTransfer?.types || []).includes("Files");
@@ -693,11 +702,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     if (busy || switching || listening || transcribing || micStarting || dropPreparing.current) return;
     const selected = Array.from(event.dataTransfer.files || []);
     if (!selected.length) return;
-    dropPreparing.current=true;
-    try {
-      const prepared=await prepareFiles(selected,files);
-      if(prepared)setFiles(old=>[...old,...prepared]);
-    } finally { dropPreparing.current=false; }
+    await stageFiles(selected);
   }
 
   function removeFile(index) {
@@ -735,8 +740,9 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     return finalEvent.payload;
   }
 
-  async function send(overrideFiles) {
-    const upload = Array.isArray(overrideFiles) ? overrideFiles : files;
+  async function send() {
+    const upload = files;
+    if (dropPreparing.current) return;
     if (!conversationId) { setHistoryWarning("Abra ou crie um chat antes de enviar."); return; }
     if (listening || transcribing || micStarting) return;
     const prompt = text.trim() || (upload.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
@@ -902,6 +908,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
       <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
         {mobileSidebarOpen ? <button type="button" className="mobile-sidebar-overlay" aria-label="Fechar histórico" onClick={() => setMobileSidebarOpen(false)} /> : null}
         <aside className={"chat-sidebar " + (mobileSidebarOpen ? "mobile-visible" : "")}>
+          <a className="saved-responses-button" href={preLink(selectedFolder===ALL_FOLDERS?null:areaFromFolder(selectedFolder))}>📥 Pré-lançamentos</a>
           <button type="button" className="saved-responses-button" onClick={() => setSavedOpen(!savedOpen)} aria-expanded={savedOpen}>🔖 Mensagens salvas {savedResponses.length ? `(${savedResponses.length})` : ""}</button>
           {savedOpen && <div className="saved-response-list">
             {savedResponses.length ? savedResponses.map(([id, value]) => <button type="button" key={id} onClick={() => goToResponse(id, value.conversationId)} disabled={busy || switching}>
@@ -925,7 +932,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           </div>
         </aside>
         <section className={"chat-panel " + (artMode ? "art-panel" : "")} onDragEnter={dragEnter} onDragOver={dragOver} onDragLeave={dragLeave} onDrop={dropFiles}>
-          {draggingFiles && <div className="drop-overlay" role="status"><strong>Solte para enviar</strong><span>Até 10 arquivos · 15 MB cada</span></div>}
+          {draggingFiles && <div className="drop-overlay" role="status"><strong>Solte para anexar ao rascunho</strong><span>O envio acontece só ao clicar em Enviar · até 10 arquivos de 15 MB</span></div>}
           <div className="mobile-chat-bar">
             <button type="button" className="mobile-history-button" onClick={() => { setMobileModulePickerOpen(false); setMobileSidebarOpen(true); }} aria-label="Abrir histórico de conversas"><span aria-hidden="true">☰</span></button>
             <div className="mobile-picker-wrap">
@@ -990,9 +997,8 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               if(!pasted.length)return;
               e.preventDefault();
               
-              const prepared=await prepareFiles(pasted);
-              if(prepared)setFiles(old=>[...old,...prepared]);
-            }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
+              await stageFiles(pasted);
+            }} onChange={(e) => setText(e.target.value)} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
               <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
                 {listening ? <span aria-hidden="true">■</span> : <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>}
               </button>
@@ -1008,7 +1014,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               {!artMode && <ChatCreateMenu onSelect={setOutputMode} disabled={busy||switching} latest={[...messages].reverse().find(m=>m.role==="assistant")?.content||""} />}
               <label className="attach-button" htmlFor="arthur-attachment">{artMode ? "＋ Anexar arte / referência" : "📎 Anexar arquivo"}</label>
               <input id="arthur-attachment" ref={fileRef} type="file" accept={artMode ? "image/png,image/jpeg,image/webp,application/pdf" : "image/png,image/jpeg,image/webp,application/pdf,.txt,.md,.csv,.docx,.xlsx,.zip"} multiple onChange={selectFile} disabled={busy || switching} />
-              <button type="button" className="send-button" onClick={send} disabled={busy || switching || listening || transcribing || micStarting || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
+              <button type="button" className="send-button" onClick={()=>void send()} disabled={preparingFiles || busy || switching || listening || transcribing || micStarting || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
             </div>
             <div className="footer-note">Até 10 arquivos de 15 MB cada · Enter cria um parágrafo · Ctrl/⌘ + Enter envia</div>
           </div>

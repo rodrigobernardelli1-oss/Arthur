@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { criarPreLancamento, preLink } from "../lib/pre-lancamentos";
 
 const TYPES = [
   ["saldo_inicial", "Saldo inicial"], ["conta_pagar", "Conta a pagar"],
@@ -40,19 +41,19 @@ export default function FinanceiroAtual() {
     event.preventDefault();
     if (!form.descricao.trim() || Number(form.valor) <= 0) { setError("Informe uma descrição e um valor maior que zero."); return; }
     setSaving(true); setError("");
-    const { error: saveError } = await supabase.from("financeiro_lancamentos").insert({
-      tipo: form.tipo, descricao: form.descricao.trim(), favorecido: form.favorecido.trim() || null,
-      valor: Number(form.valor), vencimento: form.vencimento || null, status: form.status,
-      conta_bancaria: form.conta_bancaria.trim() || null, origem: "Módulo Financeiro Arthur 3.0"
-    });
-    if (saveError) setError(saveError.message);
-    else { setForm({ tipo: "conta_pagar", descricao: "", favorecido: "", valor: "", vencimento: "", status: "aberto", conta_bancaria: "" }); await load(); }
+    try {
+      await criarPreLancamento("criar_financeiro", {
+        tipo:form.tipo, descricao:form.descricao.trim(), favorecido:form.favorecido.trim(),
+        valor:Number(form.valor), vencimento:form.vencimento, status:form.status,
+        banco:form.conta_bancaria.trim()
+      },form.descricao.trim());
+      window.location.href=preLink("financeiro");
+    } catch(e) { setError(e.message || "Não foi possível preparar o lançamento."); }
     setSaving(false);
   }
 
-  async function changeStatus(row, status) {
-    const { error: updateError } = await supabase.from("financeiro_lancamentos").update({ status, data_movimento: status === "pago" || status === "recebido" ? new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }) : undefined }).eq("id", row.id);
-    if (updateError) setError(updateError.message); else await load();
+  function changeStatus(row) {
+    window.location.href=preLink("financeiro",{registro:row.id});
   }
 
   return <section style={{ marginBottom: 22, padding: 16, border: "1px solid #2a3b52", borderRadius: 10, background: "#111a27", color: "#e6edf3" }}>
@@ -67,12 +68,12 @@ export default function FinanceiroAtual() {
         <input placeholder="Favorecido / funcionário" value={form.favorecido} onChange={(e) => setForm({ ...form, favorecido: e.target.value })} style={inputStyle} />
         <input type="number" min="0.01" step="0.01" placeholder="Valor (R$)" value={form.valor} onChange={(e) => setForm({ ...form, valor: e.target.value })} style={inputStyle} />
         <input type="date" aria-label="Vencimento" value={form.vencimento} onChange={(e) => setForm({ ...form, vencimento: e.target.value })} style={inputStyle} />
-        <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} style={inputStyle}><option value="aberto">Em aberto</option><option value="pago">Pago (informado)</option><option value="recebido">Recebido</option><option value="confirmado">Confirmado</option></select>
+        <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} style={inputStyle}><option value="aberto">Em aberto</option><option value="confirmado">Confirmado</option></select>
         <input placeholder="Banco / conta" value={form.conta_bancaria} onChange={(e) => setForm({ ...form, conta_bancaria: e.target.value })} style={inputStyle} />
-        <button disabled={saving} style={{ border: 0, borderRadius: 7, padding: 10, background: "#2f6fed", color: "white", cursor: "pointer" }}>{saving ? "Salvando…" : "Adicionar lançamento"}</button>
+        <button disabled={saving} style={{ border: 0, borderRadius: 7, padding: 10, background: "#2f6fed", color: "white", cursor: "pointer" }}>{saving ? "Preparando…" : "Preparar lançamento"}</button>
       </form>
       {error && ready && <div role="alert" style={{ color: "#ff9b9b", margin: "6px 0 12px" }}>{error}</div>}
-      <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760, fontSize: 13 }}><thead><tr>{["Tipo / descrição", "Favorecido", "Valor", "Vencimento", "Status", "Conta", "Ação"].map((h) => <th key={h} style={{ textAlign: "left", padding: 9, borderBottom: "1px solid #33445c", color: "#b8c7d9" }}>{h}</th>)}</tr></thead><tbody>{rows.map((r) => <tr key={r.id}>{<><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{TYPES.find(([v]) => v === r.tipo)?.[1] || r.tipo}<br/><span style={{ color: "#9fb0c3" }}>{r.descricao}</span></td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{r.favorecido || "—"}</td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{money(r.valor)}</td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{date(r.vencimento)}</td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{r.status}</td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{r.conta_bancaria || "—"}</td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{["aberto", "confirmado"].includes(r.status) && <button onClick={() => changeStatus(r, r.tipo === "conta_receber" || r.tipo === "entrada_caixa" ? "recebido" : "pago")} style={{ border: 0, borderRadius: 6, padding: "6px 8px", background: "#245d50", color: "white", cursor: "pointer" }}>Marcar pago/recebido</button>}</td></>}</tr>)}{!loading && rows.length === 0 && <tr><td colSpan="7" style={{ padding: 14, color: "#9fb0c3" }}>Nenhum lançamento atual cadastrado.</td></tr>}</tbody></table></div>
+      <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760, fontSize: 13 }}><thead><tr>{["Tipo / descrição", "Favorecido", "Valor", "Vencimento", "Status", "Conta", "Ação"].map((h) => <th key={h} style={{ textAlign: "left", padding: 9, borderBottom: "1px solid #33445c", color: "#b8c7d9" }}>{h}</th>)}</tr></thead><tbody>{rows.map((r) => <tr key={r.id}>{<><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{TYPES.find(([v]) => v === r.tipo)?.[1] || r.tipo}<br/><span style={{ color: "#9fb0c3" }}>{r.descricao}</span></td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{r.favorecido || "—"}</td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{money(r.valor)}</td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{date(r.vencimento)}</td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{r.status}</td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{r.conta_bancaria || "—"}</td><td style={{ padding: 9, borderBottom: "1px solid #243247" }}>{["aberto", "confirmado"].includes(r.status) && <button onClick={() => changeStatus(r)} style={{ border: 0, borderRadius: 6, padding: "6px 8px", background: "#245d50", color: "white", cursor: "pointer" }}>Marcar pago/recebido</button>}</td></>}</tr>)}{!loading && rows.length === 0 && <tr><td colSpan="7" style={{ padding: 14, color: "#9fb0c3" }}>Nenhum lançamento atual cadastrado.</td></tr>}</tbody></table></div>
       {loading && <div style={{ color: "#9fb0c3", padding: 10 }}>Carregando lançamentos…</div>}
     </>}
   </section>;
