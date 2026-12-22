@@ -94,7 +94,6 @@ export default function SupportChat(){
     {messages.map(m=><article key={m.id} className={m.origem===(staff?"suporte":"usuario")?"mine":""}>
      {m.tipo==="melhoria"&&<b>🛠 Pedido de melhoria · {m.situacao}</b>}
      <div>{m.texto}</div>
-     {m.texto&&<button type="button" aria-label="Copiar mensagem" onClick={()=>void navigator.clipboard?.writeText(m.texto).catch(()=>setError("Não foi possível copiar."))}>Copiar</button>}
      {(m.arquivos||[]).map(f=><button key={f.path} onClick={()=>void download(f)}>📎 {f.name}</button>)}
      {staff&&m.tipo==="melhoria"&&m.situacao==="aberta"&&<div><button disabled={busy} onClick={()=>void resolve(m.id,"feita")}>✓ Marcar como feito</button> <button disabled={busy} onClick={()=>void resolve(m.id,"aprovada")}>Aprovar</button></div>}
      <small>{stamp(m.criado_em)} {m.origem===(staff?"suporte":"usuario")&&<span style={{color:m.visto_em?"#54aaff":"inherit"}} title={m.visto_em?"Visualizada":m.entregue_em?"Entregue":"Enviada"}>{m.entregue_em?" ✓✓":" ✓"}</span>}</small>
