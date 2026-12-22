@@ -31,10 +31,20 @@ export async function POST(req){
    checked(await db.from(M).update({entregue_em:now}).eq("conversa_id",thread.id).eq("origem",other).is("entregue_em",null));
    if(b.visible)checked(await db.from(M).update({visto_em:now}).eq("conversa_id",thread.id).eq("origem",other).is("visto_em",null));
    const messages=checked(await db.from(M).select("*").eq("conversa_id",thread.id).order("criado_em").order("id").limit(1000));
+   const favorites=checked(await db.from("arthur_suporte_favoritos").select("mensagem_id").eq("usuario_id",user.id));
+   const messageIds=new Set(messages.map(m=>m.id));
    let presence;
    if(staff)presence=checked(await db.from(P).select("visto_em,digitando_ate").eq("usuario_id",thread.usuario_id).maybeSingle());
    else presence=checked(await db.from(P).select("visto_em,digitando_ate").eq("suporte",true).order("visto_em",{ascending:false}).limit(1).maybeSingle());
-   return ok({messages,presence:presence||null});
+   return ok({messages,favorites:favorites.map(f=>f.mensagem_id).filter(id=>messageIds.has(id)),presence:presence||null});
+  }
+  if(b.action==="favorite"&&validId(b.id)){
+   const item=checked(await db.from(M).select("id").eq("id",b.id).eq("conversa_id",thread.id).maybeSingle());
+   if(!item)return fail("Mensagem não encontrada.",404);
+   const q=db.from("arthur_suporte_favoritos");
+   if(b.enabled===true)checked(await q.upsert({usuario_id:user.id,mensagem_id:item.id}));
+   else checked(await q.delete().eq("usuario_id",user.id).eq("mensagem_id",item.id));
+   return ok({done:true});
   }
   if(b.action==="upload"){
    if(!Array.isArray(b.files)||b.files.length>10)return fail("Até 10 arquivos.");
@@ -57,7 +67,14 @@ export async function POST(req){
    const files=Array.isArray(b.files)?b.files.slice(0,10).filter(f=>typeof f.path==="string"&&f.path.startsWith("suporte/"+thread.id+"/")&&!f.path.includes("..")).map(f=>({path:f.path,name:String(f.name||"Arquivo").slice(0,150),type:String(f.type||"").slice(0,100)})):[];
    if(!text&&!files.length)return fail("Escreva uma mensagem ou anexe um arquivo.");
    const tipo=!staff&&b.tipo==="melhoria"?"melhoria":"mensagem";
-   const message=checked(await db.from(M).insert({conversa_id:thread.id,autor_id:user.id,origem:staff?"suporte":"usuario",tipo,texto:text,arquivos:files}).select("*").single());
+   let reply=null;
+   if(b.replyTo){
+    if(!validId(b.replyTo))return fail("Resposta inválida.");
+    const target=checked(await db.from(M).select("id").eq("id",b.replyTo).eq("conversa_id",thread.id).maybeSingle());
+    if(!target)return fail("Mensagem original não encontrada.",404);
+    reply=target.id;
+   }
+   const message=checked(await db.from(M).insert({conversa_id:thread.id,autor_id:user.id,origem:staff?"suporte":"usuario",tipo,texto:text,arquivos:files,resposta_a:reply}).select("*").single());
    return ok({message});
   }
   if(b.action==="resolve"&&staff&&validId(b.id)&&["feita","aprovada"].includes(b.status)){

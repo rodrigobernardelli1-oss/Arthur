@@ -3,7 +3,7 @@ import CashSoundSettings from "./CashSoundSettings";
 import { supabase } from "../lib/supabase";
 import { useEffect, useState } from "react";
 import { TEST_SCENARIOS } from "../lib/push-format";
-import { currentSubscription, publicKeyBytes, pushRequest, broadcastPushTest } from "../lib/push-client";
+import { currentSubscription, publicKeyBytes, pushRequest, broadcastPushTest,sendRealBoletos } from "../lib/push-client";
 const initial={due:true,leadDays:7,daily:false,lowBalance:false,threshold:0,showAmounts:false,
   boletoEnabled:true,boletoDays:[1,2,3,4,5],boletoHours:[8,14],boletoLead:[3,5,7],boletoOverdue:true,boletoToday:true,boletoDetails:true};
 const weekdays=["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
@@ -61,6 +61,14 @@ export default function PushSettings() {
       setNotice(total ? "Teste enviado a "+sent+" de "+total+" aparelho(s) vinculado(s). Falhas: "+failed+"." : "Nenhum aparelho vinculado à sua conta. Ative as notificações em cada aparelho.");
     } catch(e) {setNotice(e.message||"Não foi possível enviar o teste.");}
     finally {setBusy(false);}
+  }
+  async function realBoletos(){
+    setBusy(true);setNotice("");
+    try{
+      const r=await sendRealBoletos();
+      setNotice(r.boletos?("Boletos reais enviados a "+r.sent+" de "+r.total+" aparelho(s). Falhas: "+r.failed+"."):
+        "Nenhum boleto em aberto confirmado para os próximos 7 dias ou atrasado. Aparelhos vinculados: "+r.total+".");
+    }catch(e){setNotice(e.message);}finally{setBusy(false);}
   }
   async function action(kind) {
     setBusy(true);setNotice("");
@@ -126,6 +134,7 @@ export default function PushSettings() {
       <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:12}}>
        <button className="primary-button" disabled={busy||!enabled} onClick={()=>void action("save")}>Salvar configuração de boletos</button>
        <button disabled={busy||!ready} onClick={()=>void testAll("boleto")}>🔔 Testar notificação de boleto</button>
+       <button disabled={busy||!ready} onClick={()=>void realBoletos()}>Enviar boletos reais agora</button>
       </div>
       <p><a href="/agente?conversa=" onClick={e=>{e.preventDefault();window.location.href="/agente?pasta=boletos";}}>Abrir pasta Boleto</a></p>
     </div>

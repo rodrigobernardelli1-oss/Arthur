@@ -52,6 +52,11 @@ html[data-theme="light"] .settings-alert.error,html[data-theme="light"] .inline-
 
 .mobile-compact-main{min-height:0}
 @media(max-width:760px){
+  .shell{padding-bottom:42px}
+  .mobile-chat-shell{padding-bottom:0}
+  .mobile-compact-main{padding-bottom:calc(42px + env(safe-area-inset-bottom)) !important}
+}
+@media(max-width:760px){
   .mobile-chat-shell{height:100dvh;min-height:100dvh;overflow:hidden;display:block}
   .mobile-chat-shell>.menu{display:none}
   .mobile-compact-main{height:100dvh;min-height:0;padding:6px 8px max(6px,env(safe-area-inset-bottom));overflow:hidden;display:flex;flex-direction:column}

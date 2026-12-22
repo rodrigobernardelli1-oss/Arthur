@@ -15,6 +15,7 @@ import AttachmentPreviews from "./AttachmentPreviews";
 import ChatCreateMenu from "./ChatCreateMenu";
 import { unzipSync } from "fflate";
 import ResponseControls, { ResponseThinking } from "./ResponseControls";
+import ModuleMessageAction from "./ModuleMessageAction";
 import { loadResponseMeta, saveResponseMeta } from "../lib/response-interface";
 import { supabase } from "../lib/supabase";
 import { formatAnswerPresentation } from "../lib/answer-presentation";
@@ -1034,6 +1035,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
                 {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && !message.requestId.startsWith("boleto:") && <PropostasArthur requestId={message.requestId} />}
                 {message.role === "assistant" && message.pdf && <PdfReportAttachment file={message.pdf} />}
                 {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
+                {message.role==="assistant"&&message.content&&<ModuleMessageAction content={message.content} folder={conversations.find(c=>c.id===conversationId)?.pasta||selectedFolder}/>}
               </div>
               </div>;
             })}
