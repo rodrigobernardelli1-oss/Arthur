@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { TEST_SCENARIOS } from "../lib/push-format";
 import { currentSubscription, publicKeyBytes, pushRequest, broadcastPushTest,sendRealBoletos } from "../lib/push-client";
 const initial={due:true,leadDays:7,daily:false,lowBalance:false,threshold:0,showAmounts:false,
-  boletoEnabled:true,boletoDays:[1,2,3,4,5],boletoHours:[8,14],boletoLead:[3,5,7],boletoOverdue:true,boletoToday:true,boletoDetails:true};
+  boletoLeadVersion:1,boletoEnabled:true,boletoDays:[1,2,3,4,5],boletoHours:[8,14],boletoLead:[3,5,7],boletoOverdue:true,boletoToday:true,boletoDetails:true};
 const weekdays=["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
 export default function PushSettings() {
   const [prefs,setPrefs]=useState(initial),[ready,setReady]=useState(false),[supported,setSupported]=useState(false);
@@ -50,7 +50,7 @@ export default function PushSettings() {
       const sub=await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
         userVisibleOnly:true,applicationServerKey:publicKeyBytes(config.publicKey)
       });
-      await pushRequest("save",sub,prefs);setEnabled(true);setNotice("Notificações ativadas neste aparelho.");
+      const saved=await pushRequest("save",sub,prefs);if(saved.preferences)setPrefs(saved.preferences);setEnabled(true);setNotice("Notificações ativadas neste aparelho.");
     } catch(e) {setNotice(e.message||"Não foi possível ativar as notificações.");}
     finally {setBusy(false);}
   }
@@ -78,7 +78,7 @@ export default function PushSettings() {
       if (kind==="remove") {
         await pushRequest("remove",sub);await sub.unsubscribe();setEnabled(false);setNotice("Notificações desativadas neste aparelho.");
       } else {
-        await pushRequest(kind,sub,prefs,kind==="test"?scenario:undefined);
+        const result=await pushRequest(kind,sub,prefs,kind==="test"?scenario:undefined);if(kind==="save"&&result.preferences)setPrefs(result.preferences);
         setNotice(kind==="test"?"Teste aceito pelo serviço de entrega. Confira a notificação no aparelho.":"Preferências salvas.");
       }
     } catch(e) {setNotice(e.message||"Não foi possível concluir a operação.");}
