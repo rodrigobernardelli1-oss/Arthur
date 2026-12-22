@@ -14,6 +14,8 @@ export default function SupportChat(){
  [messages,setMessages]=useState([]),[presence,setPresence]=useState(null),[text,setText]=useState(""),[files,setFiles]=useState([]),
  [kind,setKind]=useState("mensagem"),[busy,setBusy]=useState(false),[error,setError]=useState(""),[history,setHistory]=useState(null),
  [favorites,setFavorites]=useState([]),[reply,setReply]=useState(null),[onlyFavorites,setOnlyFavorites]=useState(false);
+ const [unread,setUnread]=useState(0),[preview,setPreview]=useState(null);
+ const lastNotice=useRef(null),previewTimer=useRef(null);
  const list=useRef(null),input=useRef(null),composer=useRef(null),typing=useRef(0),lastTyping=useRef(0),selected=useRef("");
  const reload=useCallback(async(id,visible=true)=>{
   if(!id)return;
@@ -32,6 +34,31 @@ export default function SupportChat(){
   return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",heartbeat);};
  },[]);
  useEffect(()=>{
+  let alive=true,checking=false;
+  const check=async()=>{
+   if(document.hidden||checking)return;
+   checking=true;
+   try{
+    const r=await api("unread");if(!alive)return;
+    setUnread(r.count||0);
+    if(!r.latest){lastNotice.current=null;return;}
+    if(lastNotice.current!==r.latest.id){
+     lastNotice.current=r.latest.id;
+     setPreview(r.latest);
+     clearTimeout(previewTimer.current);
+     previewTimer.current=setTimeout(()=>{if(alive)setPreview(null);},5000);
+    }
+   }catch{}finally{checking=false;}
+  };
+  void check();const timer=setInterval(check,10000);
+  document.addEventListener("visibilitychange",check);
+  return()=>{alive=false;clearInterval(timer);clearTimeout(previewTimer.current);document.removeEventListener("visibilitychange",check);};
+ },[]);
+ function openNotice(){
+  if(preview?.conversa_id){selected.current=preview.conversa_id;setThread(preview.conversa_id);}
+  clearTimeout(previewTimer.current);setPreview(null);setOpen(true);setError("");
+ }
+  useEffect(()=>{
   if(!open)return;let alive=true;
   const tick=async()=>{
    if(document.hidden)return;
@@ -87,7 +114,10 @@ export default function SupportChat(){
  const online=presence?.visto_em&&Date.now()-Date.parse(presence.visto_em)<35000;
  const isTyping=online&&Date.parse(presence?.digitando_ate||"")>Date.now();
  return <>
-  <button className="support-launch" type="button" aria-label="Abrir suporte" onClick={()=>{setOpen(v=>!v);setError("");}}>💬 <span>Suporte</span></button>
+  <button className="support-launch" type="button" aria-label="Abrir suporte" onClick={()=>{setOpen(v=>!v);setError("");}}>💬 <span>Suporte</span>{unread>0&&<b className="support-unread" aria-label={unread+" mensagens não lidas"}>{unread>99?"99+":unread}</b>}</button>
+  {preview&&!open&&<button type="button" className="support-notice" onClick={openNotice}>
+   <strong>{preview.nome||"Suporte"}</strong><span>{preview.texto||"📎 Arquivo recebido"}</span>
+  </button>}
   {open&&<section className="support-panel" aria-label="Suporte Arthur">
    <header><div><strong>💬 {staff?"Elias · Suporte":"Suporte Arthur"}</strong>
     <small><i className={online?"online":""}/> {isTyping?"Digitando…":online?"Online":presence?.visto_em?"Visto por último "+stamp(presence.visto_em):"Offline"}</small></div>
@@ -118,6 +148,11 @@ export default function SupportChat(){
   </section>}
   <style jsx global>{`
    .support-launch{position:fixed;right:18px;bottom:18px;z-index:80;border:1px solid #727582;border-radius:24px;background:#242733;color:#fff;padding:10px 14px;box-shadow:0 3px 15px #0004;cursor:pointer}
+   .support-unread{position:absolute;top:-6px;right:-5px;min-width:20px;height:20px;padding:0 4px;display:grid;place-items:center;border-radius:12px;background:#e34b54;color:white;font-size:11px;border:2px solid #242733;line-height:1}
+   .support-notice{position:fixed;right:18px;bottom:72px;z-index:80;display:grid;gap:4px;text-align:left;width:min(285px,calc(100vw - 30px));padding:12px 15px;border:1px solid #727582;border-radius:14px;background:#282c36;color:#fff;box-shadow:0 5px 20px #0004;cursor:pointer;animation:supportNoticeIn .18s ease-out}
+   .support-notice strong{font-size:13px}.support-notice span{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+   @keyframes supportNoticeIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+   @media(prefers-reduced-motion:reduce){.support-notice{animation:none}}
    .support-panel{position:fixed;right:18px;bottom:68px;z-index:81;width:min(370px,calc(100vw - 24px));height:min(550px,calc(100dvh - 90px));display:flex;flex-direction:column;background:#20232b;color:#f3f3f5;border:1px solid #555965;border-radius:16px;box-shadow:0 8px 32px #0006;overflow:hidden}
    .support-panel header,.support-panel footer,.support-inbox{padding:12px;display:flex;gap:8px;align-items:center;justify-content:space-between;background:#282c36}
    .support-panel header small,.support-panel article small{display:block;font-size:11px;opacity:.8;margin-top:4px}.support-panel i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#777}.support-panel i.online{background:#36c978}
@@ -137,7 +172,7 @@ export default function SupportChat(){
    .support-filter{padding:5px 12px;text-align:right;background:#282c36}.support-filter button{font-size:11px;padding:4px 7px}
    @media(hover:none){.support-panel .support-more{display:none}.support-message-text{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}}
    .support-panel footer{display:grid;justify-content:stretch}.support-panel textarea{resize:vertical;min-height:48px;background:#171a20;color:inherit;border:1px solid #7776;border-radius:8px;padding:8px;font:inherit}.support-error{color:#ffb7b7;padding:5px 12px;font-size:12px}
-   @media(max-width:760px){.support-launch{right:10px;bottom:max(8px,env(safe-area-inset-bottom));padding:8px}.support-launch span{display:none}.support-panel{right:10px;bottom:48px}}
+   @media(max-width:760px){.support-launch{right:10px;bottom:max(8px,env(safe-area-inset-bottom));padding:8px}.support-launch span{display:none}.support-notice{right:10px;bottom:52px}.support-panel{right:10px;bottom:48px}}
   `}</style>
  </>;
 }
