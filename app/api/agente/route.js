@@ -435,8 +435,16 @@ async function handleAgent(request, internalProgress = () => {}) {
     if (authError || !authData?.user) return json(401, { error: "Sessão inválida ou expirada. Entre novamente no Arthur." });
 
     const body = await request.json();
-    const message = typeof body.message === "string" ? body.message.trim() : "";
-    if (!message || message.length > 5000) return json(400, { error: "Escreva uma mensagem de até 5.000 caracteres." });
+    let message = typeof body.message === "string" ? body.message.trim() : "";
+    if (body.messageStoragePath) {
+      const path=String(body.messageStoragePath);
+      if (!path.startsWith(authData.user.id+"/") || path.includes("..") || path.includes("\\"))
+        return json(403,{error:"Texto indisponível para esta sessão."});
+      const {data:stored,error:readError}=await supabase.storage.from("arthur-anexos").download(path);
+      if (readError || !stored) return json(400,{error:"Não consegui recuperar o texto completo. Tente enviar novamente."});
+      message=(await stored.text()).trim();
+    }
+    if (!message) return json(400, { error: "Escreva uma mensagem." });
     const submittedAttachments = Array.isArray(body.attachments) ? body.attachments : (body.attachment ? [body.attachment] : []);
     if (submittedAttachments.length > 10) return json(400, { error: "Envie no máximo 10 arquivos." });
     let attachments = submittedAttachments.map((item) => ({
