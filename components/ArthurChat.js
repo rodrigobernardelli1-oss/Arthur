@@ -292,6 +292,22 @@ function BackupMessage({content}) {
     {open&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",font:"inherit"}}>{line<0?"":content.slice(line+1).trim()}</pre>}
   </details>;
 }
+function PdfReportAttachment({file}){
+  const [error,setError]=useState("");
+  async function download(){
+    setError("");
+    const {data,error:e}=await supabase.storage.from("arthur-anexos").createSignedUrl(file.storagePath,3600,{download:file.filename});
+    if(e||!data?.signedUrl){setError("Não consegui abrir o PDF. Tente novamente.");return;}
+    const a=document.createElement("a");a.href=data.signedUrl;a.download=file.filename;a.click();
+  }
+  return <div style={{margin:"12px 0",border:"1px solid #8885",borderRadius:12,padding:12,display:"flex",gap:12,alignItems:"center",flexWrap:"wrap"}}>
+    <span aria-hidden="true" style={{color:"#b52e34",fontWeight:700}}>PDF</span>
+    <span style={{flex:1,minWidth:120,overflowWrap:"anywhere"}}>{file.filename}<small style={{display:"block",opacity:.7}}>Relatório para impressão · A4</small></span>
+    <button type="button" onClick={()=>void download()}>⬇ Baixar PDF</button>
+    {error && <span role="alert">{error}</span>}
+  </div>;
+}
+
 export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "" }) {
   const [messages, setMessages] = useState([]);
   const [visibleCount,setVisibleCount]=useState(60);
@@ -496,7 +512,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
       const stored = (Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
       const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath, storageBucket: item.storageBucket }));
-      return { role: row.papel, requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
+      return { role: row.papel, requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
     }));
   }, []);
 
@@ -769,7 +785,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item));
       }
       const response=await fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
-        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:prompt,history:previous,attachments,outputMode}})});
+        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:prompt,history:previous,attachments,outputMode:outputMode || (/\b(?:gerar|gere|crie|criar|faça|fazer|mande|enviar|envie|relatório|relatorio)\b/i.test(prompt) && /\bpdf\b/i.test(prompt) ? "pdf" : "")}})});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||"Não consegui iniciar a consulta.");
       if(editRequest){
@@ -952,7 +968,8 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
                   ? <BackupMessage content={message.content}/>
                   : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
                 {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && <PropostasArthur requestId={message.requestId} />}
-                {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
+                {message.role === "assistant" && message.pdf && <PdfReportAttachment file={message.pdf} />}
+                {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
               </div>;
             })}
             {(busy || switching) && <div className={`working ${progressOpen ? "expanded" : ""}`} aria-live="polite">

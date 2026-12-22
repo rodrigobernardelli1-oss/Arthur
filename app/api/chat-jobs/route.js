@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { waitUntil } from "@vercel/functions";
 import { POST as answer } from "../agente/route";
+import { storePdfReport } from "../../../lib/pdf-report-storage.js";
 import { POST as generateImage } from "../gerar-imagem/route";
 
 export const runtime = "nodejs";
@@ -69,7 +70,10 @@ async function run(ctx,id) {
     }
     if(!final || !final.ok || final.payload?.error) throw new Error(final?.payload?.error || "A consulta não foi concluída.");
     if(job.payload.outputMode==="pdf") {
-      await db.from("arthur_mensagens").update({anexo:{outputMode:"pdf"}}).eq("request_id",id).eq("conversa_id",job.payload.conversationId).eq("papel","assistant");
+      const {data:current}=await db.from("arthur_chat_jobs").select("status").eq("id",id).maybeSingle();
+      if(current?.status!=="running")return;
+      if(!final.payload.answer || final.payload.historySaved===false)throw new Error("A resposta não foi salva para gerar o PDF.");
+      await storePdfReport(db,user,job.payload.conversationId,id,final.payload.answer,job.payload.message);
     }
     await db.from("arthur_chat_jobs").update({status:"complete",resultado:final.payload,progresso:"Concluído",atualizado_em:new Date().toISOString()}).eq("id",id).eq("status","running");
   } catch(e) {
