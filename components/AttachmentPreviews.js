@@ -13,7 +13,7 @@ function isPdf(file) {
 async function previewSource(file) {
   if (file.previewUrl) return file.previewUrl;
   if (!file.storagePath) return "";
-  const { data, error } = await supabase.storage.from("arthur-arte").createSignedUrl(file.storagePath, 3600);
+  const { data, error } = await supabase.storage.from(file.storageBucket === "arthur-anexos" ? "arthur-anexos" : "arthur-arte").createSignedUrl(file.storagePath, 3600);
   if (error || !data?.signedUrl) throw new Error("Não foi possível abrir este anexo. Tente novamente.");
   return data.signedUrl;
 }

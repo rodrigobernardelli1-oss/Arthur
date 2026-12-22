@@ -1,0 +1,100 @@
+import { createClient } from "@supabase/supabase-js";
+import { waitUntil } from "@vercel/functions";
+import { POST as answer } from "../agente/route";
+import { POST as generateImage } from "../gerar-imagem/route";
+
+export const runtime = "nodejs";
+export const maxDuration = 300;
+export const dynamic = "force-dynamic";
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const reply = (status, data) => Response.json(data, {status,headers:{"Cache-Control":"no-store"}});
+async function session(request) {
+  const token=request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+  const url=process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const key=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+  if(!token || !url || !key) return null;
+  const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false},global:{headers:{Authorization:"Bearer "+token}}});
+  const {data,error}=await db.auth.getUser(token);
+  return error || !data.user ? null : {db,user:data.user.id,token};
+}
+async function run(ctx,id) {
+  const {db,user,token}=ctx;
+  const {data:job,error}=await db.from("arthur_chat_jobs").update({status:"running",iniciado_em:new Date().toISOString(),atualizado_em:new Date().toISOString()})
+    .eq("id",id).eq("usuario_id",user).eq("status","queued").select("payload").maybeSingle();
+  if(error || !job) return;
+  const controller=new AbortController();
+  let checking=false;
+  const check=async()=>{
+    if(checking)return;
+    checking=true;
+    try {
+      const {data:row}=await db.from("arthur_chat_jobs").select("status").eq("id",id).eq("usuario_id",user).maybeSingle();
+      if(row?.status!=="running") controller.abort();
+    } catch {} finally {checking=false;}
+  };
+  const timer=setInterval(()=>void check(),2000);
+  try {
+    if(job.payload.outputMode==="image"){
+      const imageResponse=await generateImage(new Request("http://localhost/api/gerar-imagem",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({prompt:job.payload.message}),signal:controller.signal}));
+      const image=await imageResponse.json();
+      if(!imageResponse.ok || !image.image)throw new Error(image.error||"Não consegui gerar a imagem.");
+      const path=`${user}/${job.payload.conversationId}/${id}-imagem.png`;
+      const {error:uploadError}=await db.storage.from("arthur-anexos").upload(path,Buffer.from(image.image,"base64"),{contentType:"image/png",upsert:false});
+      if(uploadError)throw new Error("Não consegui guardar a imagem gerada.");
+      const {data:current}=await db.from("arthur_chat_jobs").select("status").eq("id",id).maybeSingle();
+      if(current?.status!=="running")return;
+      const {error:saveError}=await db.from("arthur_mensagens").upsert({conversa_id:job.payload.conversationId,request_id:id,papel:"assistant",conteudo:"Imagem gerada.",anexo:{filename:"imagem.png",mimeType:"image/png",storagePath:path,storageBucket:"arthur-anexos"}},{onConflict:"request_id,papel",ignoreDuplicates:true});
+      if(saveError)throw new Error("Não consegui salvar a imagem no chat.");
+      await db.from("arthur_chat_jobs").update({status:"complete",progresso:"Concluído",atualizado_em:new Date().toISOString()}).eq("id",id).eq("status","running");
+      return;
+    }
+    const req=new Request("http://localhost/api/agente",{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json",Authorization:"Bearer "+token},body:JSON.stringify({...job.payload,jobId:id}),signal:controller.signal});
+    // O fluxo permite registrar cada etapa enquanto a consulta está em execução.
+    req.headers.set("accept","text/event-stream");
+    const response=await answer(req);
+    const reader=response.body.getReader(), decoder=new TextDecoder();
+    let buffer="",final=null;
+    while(true){
+      const {value,done}=await reader.read();
+      if(done)break;
+      buffer+=decoder.decode(value,{stream:true});
+      let end;
+      while((end=buffer.indexOf("\n\n"))>=0){
+        const event=buffer.slice(0,end);buffer=buffer.slice(end+2);
+        if(!event.startsWith("data: "))continue;
+        let parsed;try{parsed=JSON.parse(event.slice(6));}catch{continue;}
+        if(parsed.type==="progress") await db.from("arthur_chat_jobs").update({progresso:String(parsed.message).slice(0,250),atualizado_em:new Date().toISOString()}).eq("id",id).eq("status","running");
+        if(parsed.type==="done")final=parsed;
+      }
+    }
+    if(!final || !final.ok || final.payload?.error) throw new Error(final?.payload?.error || "A consulta não foi concluída.");
+    if(job.payload.outputMode==="pdf") {
+      await db.from("arthur_mensagens").update({anexo:{outputMode:"pdf"}}).eq("request_id",id).eq("conversa_id",job.payload.conversationId).eq("papel","assistant");
+    }
+    await db.from("arthur_chat_jobs").update({status:"complete",resultado:final.payload,progresso:"Concluído",atualizado_em:new Date().toISOString()}).eq("id",id).eq("status","running");
+  } catch(e) {
+    if(!controller.signal.aborted) await db.from("arthur_chat_jobs").update({status:"error",erro:String(e.message||"Falha na consulta").slice(0,500),atualizado_em:new Date().toISOString()}).eq("id",id).eq("status","running");
+  } finally {clearInterval(timer);}
+}
+export async function POST(request) {
+  const ctx=await session(request);if(!ctx)return reply(401,{error:"Entre novamente no Arthur."});
+  let body;try{body=await request.json();}catch{return reply(400,{error:"Solicitação inválida."});}
+  const {id,action,payload}=body;
+  if(!uuid.test(id||""))return reply(400,{error:"Identificador inválido."});
+  if(action==="cancel"){
+    const {error}=await ctx.db.from("arthur_chat_jobs").update({status:"cancelled",progresso:"Pausado",atualizado_em:new Date().toISOString()}).eq("id",id).eq("usuario_id",ctx.user).in("status",["queued","running"]);
+    return error?reply(500,{error:"Não consegui pausar."}):reply(200,{ok:true});
+  }
+  if(action==="resume"){
+    const {data}=await ctx.db.from("arthur_chat_jobs").select("id,status").eq("id",id).eq("usuario_id",ctx.user).maybeSingle();
+    if(data?.status==="queued")waitUntil(run(ctx,id));
+    return reply(200,{ok:true});
+  }
+  if(!payload || !uuid.test(payload.conversationId||"") || typeof payload.message!=="string" || !payload.message.trim() || payload.message.length>5000 || (payload.attachments?.length||0)>10) return reply(400,{error:"Solicitação inválida."});
+  const {data:chat}=await ctx.db.from("arthur_conversas").select("id").eq("id",payload.conversationId).eq("usuario_id",ctx.user).maybeSingle();
+  if(!chat)return reply(404,{error:"Conversa não encontrada."});
+  const {error}=await ctx.db.from("arthur_chat_jobs").insert({id,usuario_id:ctx.user,conversa_id:payload.conversationId,payload:{...payload,requestId:id}});
+  if(error && error.code!=="23505")return reply(500,{error:"Não consegui iniciar a consulta. Verifique a atualização do banco."});
+  waitUntil(run(ctx,id));
+  return reply(202,{id});
+}

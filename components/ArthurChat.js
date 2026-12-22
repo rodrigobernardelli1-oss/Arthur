@@ -7,7 +7,7 @@ import { forgetLocalConversation } from "../lib/chat-organization";
 import { PropostasArthur, RegistrosSetor } from "./AcoesArthur";
 import AttachmentPreviews from "./AttachmentPreviews";
 import ChatCreateMenu from "./ChatCreateMenu";
-import {zipToText} from "../lib/zip-chat";
+import { unzipSync } from "fflate";
 import ResponseControls, { ResponseThinking } from "./ResponseControls";
 import { loadResponseMeta, saveResponseMeta } from "../lib/response-interface";
 import { supabase } from "../lib/supabase";
@@ -354,6 +354,10 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const dragDepth = useRef(0);
   const dropPreparing = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [activeJob, setActiveJob] = useState("");
+  const [outputMode,setOutputMode]=useState("");
+  const [editRequest, setEditRequest] = useState("");
+  
   const [switching, setSwitching] = useState(true);
   const [progress, setProgress] = useState("");
   const [progressSteps, setProgressSteps] = useState([]);
@@ -491,8 +495,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       const source = row.anexo?.origem === "ChatGPT" ? row.anexo?.sourceUrl : "";
       const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
       const stored = (Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
-      const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath }));
-      return { role: row.papel, requestId: row.request_id, content: row.conteudo, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
+      const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath, storageBucket: item.storageBucket }));
+      return { role: row.papel, requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
     }));
   }, []);
 
@@ -621,45 +625,33 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
   async function prepareFiles(selected, existing = []) {
     setError("");
-    if (!artMode && selected.length === 1 && /\.zip$/i.test(selected[0].name)) {
-      try {
-        const result=await zipToText(selected[0]); selected=[result.file];
-        if(result.skipped.length) setHistoryWarning("ZIP: textos preparados. PDFs, imagens e outros arquivos internos precisam ser enviados separadamente.");
-      } catch(e) { setError(e.message); return null; }
-    }
-    if (!selected.length) return null;
-    if ((!artMode && selected.length > 1) || (artMode && existing.length + selected.length > 3)) {
-      setError(artMode ? "Na conferência, anexe até 3 arquivos por rodada." : "Anexe um arquivo por vez neste chat."); return null;
-    }
-    const types = selected.map(fileType);
-    if (types.some(type => !type || (artMode && !["image/png","image/jpeg","image/webp","application/pdf"].includes(type)))) {
-      setError(artMode ? "Use imagens PNG/JPEG/WebP ou PDFs na conferência." : "Use imagens, PDF, TXT, MD, CSV, DOCX ou XLSX."); return null;
-    }
-    const totalSize = [...existing, ...selected].reduce((sum, item) => sum + (item.raw?.size || item.size || 0), 0);
-    if (artMode ? totalSize > 12 * 1024 * 1024 : selected[0].size > 3 * 1024 * 1024) {
-      setError(artMode ? "O conjunto pode ter até 12 MB." : "O arquivo deve ter até 3 MB."); return null;
-    }
     try {
-      const prepared = await Promise.all(selected.map(async (item, index) => {
-        const mimeType = types[index];
-        if (artMode) return { raw:item, name:item.name, mimeType, size:item.size };
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(item);
-        });
-        return { raw:item, name:item.name, mimeType, data:String(dataUrl).split(",")[1], size:item.size };
-      }));
-      return prepared.map((item, index) => {
-        const previewUrl = URL.createObjectURL(selected[index]);
-        previewUrls.current.add(previewUrl);
-        return { ...item, previewUrl };
+      const expanded = [];
+      for (const file of selected) {
+        if (/\.zip$/i.test(file.name)) {
+          if (file.size > 15 * 1024 * 1024) throw new Error("Cada arquivo pode ter até 15 MB.");
+          const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), {filter: e => !e.name.endsWith("/") && e.originalSize <= 15 * 1024 * 1024 && !e.name.startsWith("__MACOSX/")});
+          for (const [name, bytes] of Object.entries(entries)) {
+            if (!name.endsWith("/")) expanded.push(new File([bytes], name.split("/").pop()));
+          }
+        } else expanded.push(file);
+        if (existing.length + expanded.length > 10) throw new Error("Envie no máximo 10 arquivos.");
+      }
+      if (!expanded.length) throw new Error("Nenhum arquivo compatível encontrado.");
+      if (expanded.some(f => f.size > 15 * 1024 * 1024)) throw new Error("Cada arquivo pode ter até 15 MB.");
+      const types = expanded.map(fileType);
+      if (types.some(type => !type || (artMode && !["image/png","image/jpeg","image/webp","application/pdf"].includes(type))))
+        throw new Error("Use imagens, PDF, TXT, MD, CSV, DOCX ou XLSX.");
+      return expanded.map((raw,index) => {
+        const previewUrl=URL.createObjectURL(raw); previewUrls.current.add(previewUrl);
+        return {raw,name:raw.name,mimeType:types[index],size:raw.size,previewUrl};
       });
-    } catch { setError("Não consegui ler esses arquivos."); return null; }
+    } catch(e) { setError(e.message || "Não consegui abrir os arquivos."); return null; }
   }
   async function selectFile(event) {
-    const selected = Array.from(event.target.files || []);
-    event.target.value = "";
-    const prepared = await prepareFiles(selected, artMode ? files : []);
-    if (prepared) setFiles(old => artMode ? [...old, ...prepared] : prepared);
+    const selected=Array.from(event.target.files || []); event.target.value="";
+    const prepared=await prepareFiles(selected,files);
+    if(prepared) setFiles(old=>[...old,...prepared]);
   }
   function hasDraggedFiles(event) {
     return Array.from(event.dataTransfer?.types || []).includes("Files");
@@ -685,12 +677,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     if (busy || switching || listening || transcribing || micStarting || dropPreparing.current) return;
     const selected = Array.from(event.dataTransfer.files || []);
     if (!selected.length) return;
-    if (!artMode && files.length) { setError("Remova o anexo atual antes de soltar outro arquivo."); return; }
-    dropPreparing.current = true;
+    dropPreparing.current=true;
     try {
-      const prepared = await prepareFiles(selected, artMode ? files : []);
-      if (prepared) await send(artMode ? [...files, ...prepared] : prepared);
-    } finally { dropPreparing.current = false; }
+      const prepared=await prepareFiles(selected,files);
+      if(prepared)setFiles(old=>[...old,...prepared]);
+    } finally { dropPreparing.current=false; }
   }
 
   function removeFile(index) {
@@ -756,24 +747,18 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       if (sessionError || !token || !userId) throw new Error("Sua sessão expirou. Entre novamente no Arthur.");
 
       const preparedUploads = await Promise.all(upload.map(async (item, index) => {
-        reportProgress(`Preparando arquivo ${index + 1} de ${upload.length}…`);
-        const safeName = item.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "arquivo";
-        const storagePath = `${userId}/${conversationId}/${requestId}-${index}-${safeName}`;
-        const original = item.raw || new Blob([Uint8Array.from(atob(item.data), (char) => char.charCodeAt(0))], { type: item.mimeType });
-        const { error: storageError } = await supabase.storage.from("arthur-arte").upload(storagePath, original, {
-          contentType: item.mimeType, upsert: false, cacheControl: "3600"
-        });
-        if (storageError && artMode) throw new Error(`Não consegui guardar o arquivo no Supabase Storage. (${storageError.message})`);
-        return { warning: Boolean(storageError), attachment: { filename: item.name, mimeType: item.mimeType, size: item.size,
-          ...(storageError ? {} : { storagePath }), ...(!artMode ? { data: item.data } : {}) } };
+        if(item.storagePath && !item.raw) return {attachment:{filename:item.name,mimeType:item.mimeType,storagePath:item.storagePath,storageBucket:item.storageBucket}};
+        reportProgress(`Preparando arquivo ${index+1} de ${upload.length}…`);
+        const safeName=item.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-100)||"arquivo";
+        const storagePath=`${userId}/${conversationId}/${requestId}-${index}-${safeName}`;
+        const {error:storageError}=await supabase.storage.from("arthur-anexos").upload(storagePath,item.raw,{contentType:item.mimeType,upsert:false});
+        if(storageError)throw new Error("Não consegui guardar o anexo: "+storageError.message);
+        return {attachment:{filename:item.name,mimeType:item.mimeType,size:item.size,storagePath,storageBucket:"arthur-anexos"}};
       }));
-      const attachments = preparedUploads.map(item => item.attachment);
-      const previewStorageWarning = preparedUploads.some(item => item.warning);
-      if (previewStorageWarning) setHistoryWarning("Não foi possível guardar um anexo para visualização futura. A análise pode continuar.");
-
+      const attachments=preparedUploads.map(item=>item.attachment);
       const savedUserTurn = await supabase.from("arthur_mensagens").upsert({
         usuario_id: userId, conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: prompt,
-        anexo: attachments.length ? attachments.map(({ filename, mimeType, storagePath }) => ({ filename, mimeType, storagePath })) : null
+        anexo: attachments.length ? attachments.map(({ filename, mimeType, storagePath, storageBucket }) => ({ filename, mimeType, storagePath, storageBucket })) : null
       }, { onConflict: "request_id,papel", ignoreDuplicates: true });
       const savedConversation = await supabase.from("arthur_conversas").upsert({
         id: conversationId, usuario_id: userId, titulo: conversationTitle, pasta: folderName, atualizado_em: new Date().toISOString()
@@ -783,57 +768,61 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       } else {
         setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item));
       }
-      // WebKit pode encerrar o fluxo SSE com "Load failed" antes do evento final.
-      const useJson = /iPad|iPhone|iPod|AppleWebKit/i.test(navigator.userAgent) &&
-        !/Chrome|Chromium|Edg|OPR|Android/i.test(navigator.userAgent) || !window.ReadableStream;
-      const response = await fetch("/api/agente", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: useJson ? "application/json" : "text/event-stream", Authorization: `Bearer ${token}` },
-        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(285000) : undefined,
-        body: JSON.stringify({ requestId, conversationId, conversationTitle, folder: folderName, message: prompt, history: previous, attachment: artMode ? null : (attachments[0] || null), attachments: artMode ? attachments : undefined })
-      });
-      let result;
-      if (useJson) {
-        const payload = await response.json();
-        if (!response.ok || payload.error) throw new Error(payload.error || `Servidor HTTP ${response.status}.`);
-        result = payload;
-      } else {
-        result = await readAgentStream(response);
+      const response=await fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
+        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:prompt,history:previous,attachments,outputMode}})});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||"Não consegui iniciar a consulta.");
+      if(editRequest){
+        await supabase.from("arthur_mensagens").delete().eq("conversa_id",conversationId).eq("request_id",editRequest).eq("papel","user");
+        setEditRequest("");
       }
-      const seconds = Math.max(1, Math.round((performance.now() - started) / 1000));
-      setMessages((old) => [...old, { role: "assistant", requestId, content: result.answer || "Não recebi uma resposta." }]);
-      if (result.historySaved !== false) {
-        await updateResponseMeta(requestId, conversationId, { seconds, steps: workSteps.current }, userId);
-      }
-      if (result.historySaved === false) setHistoryWarning(artMode ? "O parecer chegou, mas não foi gravado no histórico compartilhado. Execute a migração 04_arthur_conferencias_arte.sql no Supabase e tente novamente." : "A resposta chegou, mas o histórico não foi salvo. Confira se a migração do Supabase foi executada.");
-      setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item).sort((a, b) => b.atualizado_em.localeCompare(a.atualizado_em)));
-    } catch (e) {
-      const networkFailure = e instanceof TypeError || /load failed|failed to fetch|network|connection|conexão|fluxo/i.test(e.message || "");
-      // A função pode ter concluído depois da queda da conexão. Recupere a
-      // resposta persistida sem reenviar uma operação que pode alterar o banco.
-      if (networkFailure) {
-        for (let attempt = 0; attempt < 5; attempt++) {
-          try {
-            const { data: saved } = await supabase.from("arthur_mensagens").select("conteudo")
-              .eq("conversa_id", conversationId).eq("request_id", requestId).eq("papel", "assistant").maybeSingle();
-            if (saved?.conteudo) {
-              setMessages((old) => [...old, { role: "assistant", requestId, content: saved.conteudo }]);
-              return;
-            }
-          } catch {}
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+      setActiveJob(requestId);setOutputMode("");
+    } catch(e) {
+      setError(e.message||"Não consegui iniciar a consulta.");
+      setMessages(old=>old.filter(m=>m!==userMessage));
+      setText(prompt);setFiles(upload);setBusy(false);
+    }
+  }
+
+  useEffect(()=>{
+    if(!conversationId)return;
+    let alive=true, timer;
+    async function poll(){
+      try {
+        const {data:sessionData}=await supabase.auth.getSession();
+        const token=sessionData?.session?.access_token;
+        if(!token || !alive)return;
+        const {data:job,error}=await supabase.from("arthur_chat_jobs").select("id,status,progresso,erro,payload")
+          .eq("conversa_id",conversationId).in("status",["queued","running","complete","cancelled","error"])
+          .order("criado_em",{ascending:false}).limit(1).maybeSingle();
+        if(error || !alive)return;
+        if(job && ["queued","running"].includes(job.status)){
+          setActiveJob(job.id);setBusy(true);reportProgress(job.progresso);
+          if(job.status==="queued") void fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({id:job.id,action:"resume"})});
+          timer=setTimeout(poll,2000);return;
         }
-      }
-      const failureMessage = e.name === "TimeoutError" || e.name === "AbortError"
-        ? "A consulta demorou além do limite. Reabra a conversa para verificar se a resposta foi salva."
-        : networkFailure ? "A conexão com o Arthur foi interrompida. Reabra a conversa para verificar se a resposta foi salva antes de reenviar."
-        : `Não consegui concluir: ${e.message}`;
-      setMessages((old) => [...old, { role: "assistant", content: failureMessage }]);
-      if (!networkFailure && conversationId && requestId) {
-        const saved = await supabase.from("arthur_mensagens").upsert({ conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: failureMessage }, { onConflict: "request_id,papel", ignoreDuplicates: true });
-        if (saved.error) setHistoryWarning("A resposta de erro não foi salva. Confira a migração do Supabase.");
-      }
-    } finally { setBusy(false); setProgress(""); setProgressSteps([]); setProgressOpen(false); }
+        if(job && activeJob===job.id){
+          if(job.status==="error")setError(job.erro||"A consulta não foi concluída.");
+          if(job.status==="complete")await loadConversationMessages(conversationId);
+          setActiveJob("");setBusy(false);setProgress("");setProgressSteps([]);setProgressOpen(false);
+        }
+      } catch {if(alive){timer=setTimeout(poll,4000);return;}}
+    }
+    void poll();
+    return ()=>{alive=false;clearTimeout(timer);};
+  },[conversationId,activeJob,loadConversationMessages]);
+
+  async function stopAndEdit(){
+    if(!activeJob)return;
+    const {data}=await supabase.auth.getSession();
+    const r=await fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+data.session?.access_token},body:JSON.stringify({id:activeJob,action:"cancel"})});
+    if(!r.ok){setError("Não consegui pausar. Tente novamente.");return;}
+    const {data:job}=await supabase.from("arthur_chat_jobs").select("payload").eq("id",activeJob).maybeSingle();
+    const prompt=job?.payload?.message||"";
+    const existing=(job?.payload?.attachments||[]).map(a=>({name:a.filename,mimeType:a.mimeType,storagePath:a.storagePath,storageBucket:a.storageBucket,size:a.size}));
+    setText(prompt);setFiles(existing);setEditRequest(activeJob);
+    setMessages(old=>old.filter(m=>m.requestId!==activeJob && !(m.role==="user" && m.content===prompt && !m.requestId)));
+    setActiveJob("");setBusy(false);setProgress("");setProgressSteps([]);
   }
 
   async function goToResponse(requestId, targetConversation) {
@@ -920,7 +909,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           </div>
         </aside>
         <section className={"chat-panel " + (artMode ? "art-panel" : "")} onDragEnter={dragEnter} onDragOver={dragOver} onDragLeave={dragLeave} onDrop={dropFiles}>
-          {draggingFiles && <div className="drop-overlay" role="status"><strong>Solte para enviar</strong><span>{artMode ? "Imagens ou PDFs · até 3 arquivos" : "Imagem ou documento · até 3 MB"}</span></div>}
+          {draggingFiles && <div className="drop-overlay" role="status"><strong>Solte para enviar</strong><span>Até 10 arquivos · 15 MB cada</span></div>}
           <div className="mobile-chat-bar">
             <button type="button" className="mobile-history-button" onClick={() => { setMobileModulePickerOpen(false); setMobileSidebarOpen(true); }} aria-label="Abrir histórico de conversas"><span aria-hidden="true">☰</span></button>
             <div className="mobile-picker-wrap">
@@ -928,6 +917,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               {mobileModulePickerOpen && !artMode && <div className="mobile-module-menu" role="menu">
                 <button type="button" className="mobile-module-option new-option" onClick={() => createConversation()} disabled={busy || switching}>＋ Nova conversa</button>
                 {[...FOLDERS, ...customFolders].map((folderName) => <button key={folderName} type="button" role="menuitem" className={`mobile-module-option ${selectedFolder === folderName ? "selected" : ""}`} onClick={() => chooseFolder(folderName)} disabled={busy || switching}>{folderName}</button>)}
+                <a className="mobile-module-option" href="/configuracoes" onClick={()=>setMobileModulePickerOpen(false)}>⚙ Configurações</a>
               </div>}
             </div>
             <button type="button" className="mobile-new-chat" onClick={() => createConversation()} disabled={busy || switching} aria-label={artMode ? "Nova conferência" : "Nova conversa"}>＋</button>
@@ -962,13 +952,13 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
                   ? <BackupMessage content={message.content}/>
                   : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
                 {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && <PropostasArthur requestId={message.requestId} />}
-                {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
+                {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
               </div>;
             })}
             {(busy || switching) && <div className={`working ${progressOpen ? "expanded" : ""}`} aria-live="polite">
               <span className="spinner" />
               <div className="working-content">
-                <div className="working-topline"><strong>{switching ? "Abrindo conversa…" : "Arthur está trabalhando nisso…"}</strong>{busy && <button type="button" className="progress-toggle" onClick={() => setProgressOpen((open) => !open)} aria-expanded={progressOpen} aria-label={progressOpen ? "Ocultar etapas da consulta" : "Ver etapas da consulta"}><span>{progressOpen ? "Ocultar etapas" : "Ver etapas"}</span><span className="progress-chevron">{progressOpen ? "⌃" : "⌄"}</span></button>}</div>
+                <div className="working-topline"><strong>{switching ? "Abrindo conversa…" : "Arthur está trabalhando nisso…"}</strong>{busy && activeJob && <button type="button" className="progress-toggle" onClick={()=>void stopAndEdit()}>■ Pausar e editar</button>}{busy && <button type="button" className="progress-toggle" onClick={() => setProgressOpen((open) => !open)} aria-expanded={progressOpen} aria-label={progressOpen ? "Ocultar etapas da consulta" : "Ver etapas da consulta"}><span>{progressOpen ? "Ocultar etapas" : "Ver etapas"}</span><span className="progress-chevron">{progressOpen ? "⌃" : "⌄"}</span></button>}</div>
                 {!switching && <span className="working-current">{readableProgress(progress) || "Organizando a resposta"}</span>}
                 {busy && progressOpen && <ol className="progress-details">{progressSteps.map((step, index) => <li className={index === progressSteps.length - 1 ? "step-current" : "step-done"} key={`${index}-${step}`}><span className="step-marker">{index === progressSteps.length - 1 ? <span className="step-pulse" /> : "✓"}</span><span>{readableProgress(step)}</span></li>)}</ol>}
               </div>
@@ -982,10 +972,10 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               const pasted=Array.from(e.clipboardData?.files||[]);
               if(!pasted.length)return;
               e.preventDefault();
-              if(files.length){setError("Remova o anexo atual antes de colar outro.");return;}
+              
               const prepared=await prepareFiles(pasted);
-              if(prepared)setFiles(prepared);
-            }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
+              if(prepared)setFiles(old=>[...old,...prepared]);
+            }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} maxLength={5000} disabled={busy || switching} />
               <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
                 {listening ? <span aria-hidden="true">■</span> : <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>}
               </button>
@@ -996,13 +986,14 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             {micError && audioRef.current && <button type="button" onClick={transcribeAudio} disabled={transcribing}>Tentar transcrever novamente</button>}
             {micError && <div role="alert" className="error-text">{micError}</div>}
             {error && <div role="alert" className="error-text">{error}</div>}
+            {outputMode && <div className="output-mode-chip">✦ {outputMode==="pdf"?"Gerar PDF":"Gerar imagem"} <button type="button" onClick={()=>setOutputMode("")} aria-label="Remover comando">×</button></div>}
             <div className="composer-actions">
-              {!artMode && <ChatCreateMenu disabled={busy||switching} latest={[...messages].reverse().find(m=>m.role==="assistant")?.content||""} />}
+              {!artMode && <ChatCreateMenu onSelect={setOutputMode} disabled={busy||switching} latest={[...messages].reverse().find(m=>m.role==="assistant")?.content||""} />}
               <label className="attach-button" htmlFor="arthur-attachment">{artMode ? "＋ Anexar arte / referência" : "📎 Anexar arquivo"}</label>
-              <input id="arthur-attachment" ref={fileRef} type="file" accept={artMode ? "image/png,image/jpeg,image/webp,application/pdf" : "image/png,image/jpeg,image/webp,application/pdf,.txt,.md,.csv,.docx,.xlsx,.zip"} multiple={artMode} onChange={selectFile} disabled={busy || switching} />
+              <input id="arthur-attachment" ref={fileRef} type="file" accept={artMode ? "image/png,image/jpeg,image/webp,application/pdf" : "image/png,image/jpeg,image/webp,application/pdf,.txt,.md,.csv,.docx,.xlsx,.zip"} multiple onChange={selectFile} disabled={busy || switching} />
               <button type="button" className="send-button" onClick={send} disabled={busy || switching || listening || transcribing || micStarting || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
             </div>
-            <div className="footer-note">{artMode ? "Até 3 arquivos · 12 MB no total. Os anexos ficam privados no Supabase para análise." : "O Arthur mostra as etapas e encerra a consulta com uma resposta ou um erro claro. Imagens e documentos até 3 MB."}</div>
+            <div className="footer-note">Até 10 arquivos de 15 MB cada · Enter cria um parágrafo · Ctrl/⌘ + Enter envia</div>
           </div>
         </section>
       </div>
