@@ -1,3 +1,5 @@
+import {waitUntil} from "@vercel/functions";
+import {notifySupport} from "../../../lib/support-push";
 import {supportSession,fail,ok,validId,threadFor,ownThread,SUPPORT_EMAIL} from "../../../lib/support-server";
 import {randomUUID} from "node:crypto";
 export const runtime="nodejs";
@@ -41,7 +43,7 @@ export async function POST(req){
    const other=staff?"usuario":"suporte";
    checked(await db.from(M).update({entregue_em:now}).eq("conversa_id",thread.id).eq("origem",other).is("entregue_em",null));
    if(b.visible)checked(await db.from(M).update({visto_em:now}).eq("conversa_id",thread.id).eq("origem",other).is("visto_em",null));
-   const messages=checked(await db.from(M).select("*").eq("conversa_id",thread.id).order("criado_em").order("id").limit(1000));
+   const messages=checked(await db.from(M).select("*").eq("conversa_id",thread.id).order("criado_em",{ascending:false}).order("id",{ascending:false}).limit(1000)).reverse();
    const favorites=checked(await db.from("arthur_suporte_favoritos").select("mensagem_id").eq("usuario_id",user.id));
    const messageIds=new Set(messages.map(m=>m.id));
    let presence;
@@ -86,6 +88,7 @@ export async function POST(req){
     reply=target.id;
    }
    const message=checked(await db.from(M).insert({conversa_id:thread.id,autor_id:user.id,origem:staff?"suporte":"usuario",tipo,texto:text,arquivos:files,resposta_a:reply}).select("*").single());
+   waitUntil(notifySupport(db,thread,staff));
    return ok({message});
   }
   if(b.action==="resolve"&&staff&&validId(b.id)&&["feita","aprovada"].includes(b.status)){
@@ -95,6 +98,7 @@ export async function POST(req){
    const changed=checked(await db.from(M).update({situacao:b.status}).eq("id",item.id).eq("situacao","aberta").select("id"));
    if(!changed.length)return fail("Pedido já atualizado.",409);
    checked(await db.from(M).insert({conversa_id:thread.id,autor_id:user.id,origem:"suporte",texto:(b.status==="feita"?"✅ Melhoria implementada":"✅ Melhoria aprovada")+" pelo suporte.\n\n"+item.texto}));
+   waitUntil(notifySupport(db,thread,true));
    return ok({done:true});
   }
   return fail("Ação inválida.");
