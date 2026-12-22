@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Shell from "./Shell";
+import {MessageTime,ThinkingClock} from "./ChatTiming";
+import {elapsedSeconds} from "../lib/chat-tempos";
 import { preLink } from "../lib/pre-lancamentos";
 import { useChatOrganization, ChatActions, ChatPinMark, ChatOrganizationStyles } from "./ChatOrganization";
 import { forgetLocalConversation } from "../lib/chat-organization";
@@ -373,6 +375,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [preparingFiles,setPreparingFiles]=useState(false);
   const [busy, setBusy] = useState(false);
   const [activeJob, setActiveJob] = useState("");
+  const [jobStarted,setJobStarted]=useState(null);
   const [outputMode,setOutputMode]=useState("");
   const [editRequest, setEditRequest] = useState("");
   
@@ -509,12 +512,18 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       rows.push(...(data || []));
       if (!data || data.length < 500) break;
     }
+    const jobTimes=new Map();
+    const ids=[...new Set(rows.filter(r=>r.papel==="assistant" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.request_id||"")).map(r=>r.request_id))];
+    for(let i=0;i<ids.length;i+=100){
+      const {data:jobs,error}=await supabase.from("arthur_chat_jobs").select("id,status,iniciado_em,atualizado_em").in("id",ids.slice(i,i+100)).eq("conversa_id",id);
+      if(!error)for(const job of jobs||[])if(job.status==="complete")jobTimes.set(job.id,elapsedSeconds(job.iniciado_em,job.atualizado_em));
+    }
     setMessages(rows.map((row) => {
       const source = row.anexo?.origem === "ChatGPT" ? row.anexo?.sourceUrl : "";
       const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
       const stored = (Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
       const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath, storageBucket: item.storageBucket }));
-      return { role: row.papel, requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
+      return { role: row.papel, timestamp:row.criado_em, seconds:jobTimes.get(row.request_id), requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
     }));
   }, []);
 
@@ -750,7 +759,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const started = performance.now();
     workSteps.current = [];
     const fileNames = upload.map((item) => item.name).join(", ");
-    const userMessage = { role: "user", content: prompt, fileName: fileNames || null, attachments: upload.map(({ name, mimeType, previewUrl }) => ({ name, mimeType, previewUrl })) };
+    const userMessage = { role: "user", timestamp:new Date().toISOString(), content: prompt, fileName: fileNames || null, attachments: upload.map(({ name, mimeType, previewUrl }) => ({ name, mimeType, previewUrl })) };
     setBusy(true); setProgressSteps([]); setProgressOpen(false); reportProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
     const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo(s) anexado(s): ${m.fileName}]` : m.content }));
     setMessages((old) => [...old, userMessage]); setText("");
@@ -798,7 +807,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         await supabase.from("arthur_mensagens").delete().eq("conversa_id",conversationId).eq("request_id",editRequest).eq("papel","user");
         setEditRequest("");
       }
-      setActiveJob(requestId);setOutputMode("");
+      setJobStarted(new Date().toISOString());setActiveJob(requestId);setOutputMode("");
     } catch(e) {
       setError(e.message||"Não consegui iniciar a consulta.");
       setMessages(old=>old.filter(m=>m!==userMessage));
@@ -814,19 +823,19 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         const {data:sessionData}=await supabase.auth.getSession();
         const token=sessionData?.session?.access_token;
         if(!token || !alive)return;
-        const {data:job,error}=await supabase.from("arthur_chat_jobs").select("id,status,progresso,erro,payload")
+        const {data:job,error}=await supabase.from("arthur_chat_jobs").select("id,status,progresso,erro,payload,iniciado_em,criado_em")
           .eq("conversa_id",conversationId).in("status",["queued","running","complete","cancelled","error"])
           .order("criado_em",{ascending:false}).limit(1).maybeSingle();
         if(error || !alive)return;
         if(job && ["queued","running"].includes(job.status)){
-          setActiveJob(job.id);setBusy(true);reportProgress(job.progresso);
+          setJobStarted(job.iniciado_em||job.criado_em);setActiveJob(job.id);setBusy(true);reportProgress(job.progresso);
           if(job.status==="queued") void fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({id:job.id,action:"resume"})});
           timer=setTimeout(poll,2000);return;
         }
         if(job && activeJob===job.id){
           if(job.status==="error")setError(job.erro||"A consulta não foi concluída.");
           if(job.status==="complete")await loadConversationMessages(conversationId);
-          setActiveJob("");setBusy(false);setProgress("");setProgressSteps([]);setProgressOpen(false);
+          setActiveJob("");setJobStarted(null);setBusy(false);setProgress("");setProgressSteps([]);setProgressOpen(false);
         }
       } catch {if(alive){timer=setTimeout(poll,4000);return;}}
     }
@@ -844,7 +853,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const existing=(job?.payload?.attachments||[]).map(a=>({name:a.filename,mimeType:a.mimeType,storagePath:a.storagePath,storageBucket:a.storageBucket,size:a.size}));
     setText(prompt);setFiles(existing);setEditRequest(activeJob);
     setMessages(old=>old.filter(m=>m.requestId!==activeJob && !(m.role==="user" && m.content===prompt && !m.requestId)));
-    setActiveJob("");setBusy(false);setProgress("");setProgressSteps([]);
+    setActiveJob("");setJobStarted(null);setBusy(false);setProgress("");setProgressSteps([]);
   }
 
   async function goToResponse(requestId, targetConversation) {
@@ -971,7 +980,8 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               const artworkFailure = artMode && message.role === "assistant" && index > 0 && isArtworkProviderError(message.content);
               const artworkResult = artMode && message.role === "assistant" && index > 0 && !artworkFailure;
               return <div id={message.role === "assistant" && message.requestId ? "response-" + message.requestId : undefined} key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
-                {message.role === "assistant" && <ResponseThinking meta={responseMeta[message.requestId] || {}} />}
+                <MessageTime value={message.timestamp} />
+                {message.role === "assistant" && <ResponseThinking meta={{...(responseMeta[message.requestId] || {}),...(message.seconds!=null?{seconds:message.seconds}:{})}} />}
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
                 <div>{message.role==="assistant" && message.content.startsWith("**Backup · Backup diário")
@@ -985,7 +995,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             {(busy || switching) && <div className={`working ${progressOpen ? "expanded" : ""}`} aria-live="polite">
               <span className="spinner" />
               <div className="working-content">
-                <div className="working-topline"><strong>{switching ? "Abrindo conversa…" : "Arthur está trabalhando nisso…"}</strong>{busy && activeJob && <button type="button" className="progress-toggle" onClick={()=>void stopAndEdit()}>■ Pausar e editar</button>}{busy && <button type="button" className="progress-toggle" onClick={() => setProgressOpen((open) => !open)} aria-expanded={progressOpen} aria-label={progressOpen ? "Ocultar etapas da consulta" : "Ver etapas da consulta"}><span>{progressOpen ? "Ocultar etapas" : "Ver etapas"}</span><span className="progress-chevron">{progressOpen ? "⌃" : "⌄"}</span></button>}</div>
+                <div className="working-topline"><strong>{switching ? "Abrindo conversa…" : <ThinkingClock start={jobStarted} />}</strong>{busy && activeJob && <button type="button" className="progress-toggle" onClick={()=>void stopAndEdit()}>■ Pausar e editar</button>}{busy && <button type="button" className="progress-toggle" onClick={() => setProgressOpen((open) => !open)} aria-expanded={progressOpen} aria-label={progressOpen ? "Ocultar etapas da consulta" : "Ver etapas da consulta"}><span>{progressOpen ? "Ocultar etapas" : "Ver etapas"}</span><span className="progress-chevron">{progressOpen ? "⌃" : "⌄"}</span></button>}</div>
                 {!switching && <span className="working-current">{readableProgress(progress) || "Organizando a resposta"}</span>}
                 {busy && progressOpen && <ol className="progress-details">{progressSteps.map((step, index) => <li className={index === progressSteps.length - 1 ? "step-current" : "step-done"} key={`${index}-${step}`}><span className="step-marker">{index === progressSteps.length - 1 ? <span className="step-pulse" /> : "✓"}</span><span>{readableProgress(step)}</span></li>)}</ol>}
               </div>
@@ -1059,6 +1069,8 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         .history-warning{padding:10px 14px;background:#332b1b;color:#edd58e;border-bottom:1px solid #514429;font-size:12px}
         .older-messages{align-self:center;border:1px solid #8885;border-radius:20px;background:transparent;color:inherit;padding:7px 12px;cursor:pointer;font:inherit;font-size:12px}
         .message-list{flex:1;overflow-y:auto;padding:clamp(18px,3vw,34px);display:flex;flex-direction:column;gap:18px;scrollbar-color:#383a42 transparent;scrollbar-width:thin}
+        .message-time{font-size:11px;line-height:1.4;color:#858792;margin-bottom:5px;font-weight:400;letter-spacing:.01em}
+        .thinking-clock{font-variant-numeric:tabular-nums}
         .bubble{max-width:min(820px,88%);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.72;padding:9px 0;border:0;font-size:14px;color:#e4e4e8}
         .assistant-bubble{align-self:center;width:min(820px,100%);min-width:0;background:transparent;white-space:normal}
         .answer-paragraph{margin:0 0 12px;line-height:inherit}
