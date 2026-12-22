@@ -1,7 +1,7 @@
 import { explicitActionRequest } from "../../../lib/shared-action-intent.js";
 import {productionListing} from "../../../lib/production-report.js";
 import {REPORT_STANDARD,approvedPattern} from "../../../lib/report-standards.js";
-import { paymentHistoryIntent, scanPaymentHistory, formatPaymentHistory, paymentReconciliationEvidence, reportedPaymentIntent, reportedPaymentDate, reconcileReportedPayments, categoricalNoDebt, formatOpenPaymentEvidence } from "../../../lib/payment-history-scan.js";
+import { paymentHistoryIntent, scanPaymentHistory, formatPaymentHistory, paymentReconciliationEvidence, reportedPaymentIntent, reportedPaymentDate, reconcileReportedPayments, categoricalNoDebt, formatOpenPaymentEvidence, resolvePaymentConflicts } from "../../../lib/payment-history-scan.js";
 import { paymentDateRequest, paymentDateEvidence, hasPaymentEvidence, hasCategoricalNoPayments } from "../../../lib/payment-date-evidence.js";
 import { attachmentType, DOCUMENT_TYPES, extractDocumentText } from "../../../lib/document-attachments.js";
 import { formatAnswerPresentation, reconcileFinancialTables } from "../../../lib/answer-presentation.js";
@@ -799,6 +799,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
       ? await reconcileReportedPayments(supabase,authData.user.id,paymentHistory,stableUuid,todaySaoPaulo(),onProgress)
       : null;
 
+    if(paymentHistory)resolvePaymentConflicts(paymentHistory);
     if(paymentReconciliation?.saved){
       const confirmed=new Map(paymentHistory.rows.filter(r=>r.source==="financeiro_lancamentos" && r.status==="pago").map(r=>[String(r.id),r]));
       for(const result of [...sourceResults,...crossResults]){
