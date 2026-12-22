@@ -1,6 +1,7 @@
-import { saveBoletoChat } from "../../../../lib/boleto-server";
+import { saveBoletoChat,selectBoletos,boletoPush,localHour } from "../../../../lib/boleto-server";
+import { listPayables } from "../../../../lib/financial-alerts";
 import { testNotification } from "../../../../lib/push-format";
-import { adminClient, authenticatedUser, preferences, pushConfig, sendPush, validSubscription } from "../../../../lib/push-server";
+import { adminClient, authenticatedUser, preferences, pushConfig, sendPush, validSubscription,localDay,addDays } from "../../../../lib/push-server";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -11,6 +12,25 @@ export async function POST(request) {
     if (!user) return reply({error:"Entre novamente no Arthur."},401);
     if (Number(request.headers.get("content-length")||0)>12000) return reply({error:"Solicitação muito grande."},413);
     const body=await request.json();
+    if(body.action==="real_boletos"){
+      const db=adminClient(),today=localDay(),hour=localHour(),subs=[];
+      for(let offset=0;offset<5000;offset+=500){
+        const {data,error}=await db.from("arthur_push_subscriptions").select("id,subscription,preferences")
+          .eq("user_id",user.id).order("id").range(offset,offset+499);
+        if(error)throw error;subs.push(...(data||[]));if((data||[]).length<500)break;
+      }
+      if(!subs.length)return reply({sent:0,failed:0,total:0,boletos:0});
+      const due=await listPayables(db,today,addDays(today,7));
+      const rows=selectBoletos(due.rows,preferences({}),today);
+      if(!rows.length)return reply({sent:0,failed:0,total:subs.length,boletos:0,uncertain:due.uncertain});
+      const url=await saveBoletoChat(db,user.id,{rows,today,hour,manual:true});
+      let sent=0,failed=0;
+      for(let i=0;i<subs.length;i+=10)await Promise.all(subs.slice(i,i+10).map(async s=>{
+        try{await sendPush(s.subscription,boletoPush(rows,true,url,today,hour));sent++;}
+        catch(e){failed++;if([404,410].includes(e?.statusCode))await db.from("arthur_push_subscriptions").delete().eq("id",s.id).eq("user_id",user.id);}
+      }));
+      return reply({sent,failed,total:subs.length,boletos:rows.length,uncertain:due.uncertain});
+    }
     if (body.action==="test_all") {
       const message=testNotification(body.scenario || "vencimento");
       if (!message) return reply({error:"Selecione um modelo de teste válido."},400);
