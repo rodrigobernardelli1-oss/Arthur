@@ -2,9 +2,11 @@ function safePath(value){
   if(["/financeiro","/financeiro/alertas","/configuracoes"].includes(value))return value;
   try{
     const u=new URL(value,self.location.origin);
+    if(u.origin===self.location.origin&&u.pathname==="/agente"&&u.searchParams.get("suporte")==="1"&&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(u.searchParams.get("thread")||""))return "/agente?suporte=1&thread="+encodeURIComponent(u.searchParams.get("thread"));
     if(u.origin===self.location.origin&&u.pathname==="/agente"&&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(u.searchParams.get("conversa")||"")&&
-      /^[a-zA-Z0-9-]{1,80}$/.test(u.searchParams.get("mensagem")||""))return u.pathname+u.search;
+      /^[a-zA-Z0-9-]{1,80}$/.test(u.searchParams.get("mensagem")||""))return "/agente?pasta=boletos&conversa="+encodeURIComponent(u.searchParams.get("conversa"))+"&mensagem="+encodeURIComponent(u.searchParams.get("mensagem"));
   }catch{}
   return "/financeiro";
 }
