@@ -794,6 +794,10 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
       return !error && !conversationError && !artError;
     }
 
+    if(paymentHistory?.query.mode==="paid") {
+      await reviewPaymentDocuments(supabase,authData.user.id,paymentHistory,onProgress);
+    }
+
     // Relatos explícitos de pagamentos são vinculados somente a títulos únicos.
     const paymentReconciliation = paymentHistory
       ? await reconcileReportedPayments(supabase,authData.user.id,paymentHistory,stableUuid,todaySaoPaulo(),onProgress)
@@ -809,7 +813,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
     }
     // Listas de pagamentos usam as linhas verificadas, preservando relatos e baixas distintas.
     if (paymentHistory?.query.mode==="paid" && !/\b(?:analise|analisar|compare|comparar|por que|porque|diferenca|conciliacao|concilie|explique)\b/.test(normalizedMessage)) {
-      const answer=formatPaymentHistory(paymentHistory)+(paymentReconciliation?.saved?"\n\n✅ "+paymentReconciliation.saved+" baixa(s) vinculada(s) ao financeiro.":"")+
+      const answer=(paymentHistory.query.mode==="paid" ? renderPaymentReport(paymentHistory) : formatPaymentHistory(paymentHistory))+(paymentReconciliation?.saved?"\n\n✅ "+paymentReconciliation.saved+" baixa(s) vinculada(s) ao financeiro.":"")+
         (paymentReconciliation?.pending?"\n\nHá relatos sem vínculo único confirmado. Confira os títulos antes de alterar.":"");
       return json(200,{answer,historySaved:await saveTurn(answer),partial:!paymentHistory.complete});
     }
