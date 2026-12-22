@@ -75,6 +75,16 @@ export function PropostasArthur({requestId}) {
       setError(e?.message || "Não foi possível concluir. Confira o financeiro antes de tentar novamente.");
     } finally { setBusy(""); }
   }
+  async function removeRecord(id) {
+    if (busy || !window.confirm("Excluir o registro criado por esta ação?")) return;
+    setBusy(id); setError("");
+    try {
+      const {data,error}=await supabase.rpc("arthur_excluir_registro_acao",{p_id:id});
+      if (error || !data?.excluido_em) throw new Error(error?.message || "Não consegui excluir o registro.");
+      setItems(old=>old.map(x=>x.id===id?{...x,resultado:data}:x));
+    } catch(e) { setError(e.message || "Não consegui excluir o registro."); }
+    finally { setBusy(""); }
+  }
   return items.length ? <div>{items.map(item=><div key={item.id} style={box}>
     <strong>{item.dados?.baixa_documentada ? "Registrar e dar baixa no financeiro" : labels[item.acao] || "Ação"}</strong>
     <dl style={{margin:"8px 0"}}>{Object.entries(item.dados||{}).filter(([k,v])=>fields[k] && v!=="" && v!=null).map(([k,v])=>
@@ -89,7 +99,9 @@ export function PropostasArthur({requestId}) {
     </> : <div role="status">{item.status==="confirmada" ? (
       item.dados?.baixa_documentada && !item.baixaConcluida && !items.some(x=>x.dados?.origem_proposta===item.id && x.status==="confirmada")
         ? <><p>Título registrado. Confira se a baixa foi concluída.</p><button type="button" style={button} disabled={!!busy} onClick={()=>decide(item.id,true,true)}>Conferir e concluir baixa</button></>
-        : "Alteração confirmada no banco."
+        : <><span>{item.resultado?.excluido_em ? "Registro excluído ou cancelado." : "Alteração confirmada no banco."}</span>
+          {!item.resultado?.excluido_em && !item.dados?.baixa_documentada && ["criar_financeiro","registrar_setor"].includes(item.acao) &&
+            <div><button type="button" style={button} disabled={!!busy} onClick={()=>removeRecord(item.id)}>Excluir registro do banco</button></div>}</>
     ) : "Proposta cancelada. Nenhum registro foi alterado."}</div>}
   </div>)}{error && <p role="alert">{error}</p>}</div> : null;
 }
