@@ -25,7 +25,7 @@ export default function ChatCreateMenu({latest="",disabled=false,onSelect}){
  }
  return <div className="chat-create">
   <button type="button" className="create-plus" aria-label="Criar arquivo" aria-expanded={menu} disabled={disabled} onClick={()=>setMenu(!menu)}>＋</button>
-  {menu&&<div className="create-options"><button type="button" onClick={()=>open("pdf")}>▤ Gerar PDF</button><button type="button" onClick={()=>open("image")}>▧ Gerar imagem</button><button type="button" onClick={()=>setMenu(false)}>Fechar</button></div>}
+  {menu&&<div className="create-options"><button type="button" onClick={()=>open("pdf")}>▤ Gerar PDF</button><button type="button" onClick={()=>open("image")}>▧ Gerar imagem</button><button type="button" onClick={()=>{setMenu(false);window.dispatchEvent(new Event("arthur-support-improvement"));}}>🛠 Solicitar melhoria</button><button type="button" onClick={()=>setMenu(false)}>Fechar</button></div>}
   <dialog ref={dialog} className="create-dialog" onClose={()=>{setMode("");setImage("");}}>
    <h3>{mode==="pdf"?"Gerar PDF":"Gerar imagem"}</h3>
    {mode==="pdf"&&<label>Título<input value={title} onChange={e=>setTitle(e.target.value)}/></label>}

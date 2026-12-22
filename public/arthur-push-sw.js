@@ -31,8 +31,14 @@ self.addEventListener("notificationclick",event=>{
   const url=new URL(path,self.location.origin).href;
   event.waitUntil((async()=>{
     const clients=await self.clients.matchAll({type:"window",includeUncontrolled:true});
-    const existing=clients.find(c=>new URL(c.url).origin===self.location.origin);
-    if (existing) { await existing.navigate(url); return existing.focus(); }
+    const same=clients.filter(c=>new URL(c.url).origin===self.location.origin);
+    const existing=same.find(c=>c.focused)||same[0];
+    if(existing){
+      try {
+        const navigated=await existing.navigate(url);
+        if(navigated)return await navigated.focus();
+      } catch {}
+    }
     return self.clients.openWindow(url);
   })());
 });
