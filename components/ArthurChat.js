@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import Shell from "./Shell";
 import BuscarArthur from "./BuscarArthur";
 import {BUSCA_PASTA} from "../lib/busca-arthur";
-import {MessageTime,ThinkingClock} from "./ChatTiming";
+import {MessageTime,ThinkingClock,ThinkingStage} from "./ChatTiming";
 import {elapsedSeconds} from "../lib/chat-tempos";
 import { preLink } from "../lib/pre-lancamentos";
 import { useChatOrganization, ChatActions, ChatPinMark, ChatOrganizationStyles } from "./ChatOrganization";
@@ -775,6 +775,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     workSteps.current = [];
     const fileNames = upload.map((item) => item.name).join(", ");
     const userMessage = { role: "user", timestamp:new Date().toISOString(), content: prompt, fileName: fileNames || null, attachments: upload.map(({ name, mimeType, previewUrl }) => ({ name, mimeType, previewUrl })) };
+    setJobStarted(new Date().toISOString());
     setBusy(true); setProgressSteps([]); setProgressOpen(false); reportProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
     const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: m.fileName ? `${m.content} [arquivo(s) anexado(s): ${m.fileName}]` : m.content }));
     setMessages((old) => [...old, userMessage]); setText("");
@@ -822,11 +823,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         await supabase.from("arthur_mensagens").delete().eq("conversa_id",conversationId).eq("request_id",editRequest).eq("papel","user");
         setEditRequest("");
       }
-      setJobStarted(new Date().toISOString());setActiveJob(requestId);setOutputMode("");
+      setActiveJob(requestId);setOutputMode("");
     } catch(e) {
       setError(e.message||"Não consegui iniciar a consulta.");
       setMessages(old=>old.filter(m=>m!==userMessage));
-      setText(prompt);setFiles(upload);setBusy(false);
+      setText(prompt);setFiles(upload);setJobStarted(null);setBusy(false);
     }
   }
 
@@ -843,7 +844,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           .order("criado_em",{ascending:false}).limit(1).maybeSingle();
         if(error || !alive)return;
         if(job && ["queued","running"].includes(job.status)){
-          setJobStarted(job.iniciado_em||job.criado_em);setActiveJob(job.id);setBusy(true);reportProgress(job.progresso);
+          setJobStarted(previous=>previous||job.iniciado_em||job.criado_em);setActiveJob(job.id);setBusy(true);reportProgress(job.progresso);
           if(job.status==="queued") void fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({id:job.id,action:"resume"})});
           timer=setTimeout(poll,2000);return;
         }
@@ -1016,7 +1017,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               <span className="spinner" />
               <div className="working-content">
                 <div className="working-topline"><strong>{switching ? "Abrindo conversa…" : <ThinkingClock start={jobStarted} />}</strong>{busy && activeJob && <button type="button" className="progress-toggle" onClick={()=>void stopAndEdit()}>■ Pausar e editar</button>}{busy && <button type="button" className="progress-toggle" onClick={() => setProgressOpen((open) => !open)} aria-expanded={progressOpen} aria-label={progressOpen ? "Ocultar etapas da consulta" : "Ver etapas da consulta"}><span>{progressOpen ? "Ocultar etapas" : "Ver etapas"}</span><span className="progress-chevron">{progressOpen ? "⌃" : "⌄"}</span></button>}</div>
-                {!switching && <span className="working-current">{readableProgress(progress) || "Organizando a resposta"}</span>}
+                {!switching && <ThinkingStage label={readableProgress(progress) || "Organizando a resposta"} />} 
                 {busy && progressOpen && <ol className="progress-details">{progressSteps.map((step, index) => <li className={index === progressSteps.length - 1 ? "step-current" : "step-done"} key={`${index}-${step}`}><span className="step-marker">{index === progressSteps.length - 1 ? <span className="step-pulse" /> : "✓"}</span><span>{readableProgress(step)}</span></li>)}</ol>}
               </div>
             </div>}
@@ -1121,6 +1122,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         @keyframes pulse{50%{opacity:.3;transform:scale(.75)}}
         .spinner{width:15px;height:15px;border:2px solid #3b3d45;border-top-color:#d0d0d7;border-radius:50%;animation:spin .8s linear infinite;flex:none}
         @keyframes spin{to{transform:rotate(360deg)}}
+        @media(prefers-reduced-motion:reduce){.spinner,.step-pulse{animation:none}}
         .audio-fallback{display:inline-flex;position:relative;cursor:pointer;text-decoration:underline;font-size:12px;padding:6px}.audio-fallback input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
         .voice-input{position:relative}.voice-input textarea{box-sizing:border-box;padding-right:48px!important}.voice-button{position:absolute;right:9px;bottom:10px;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:#989aa5;cursor:pointer}.voice-button:hover{background:#30323a;color:#fff}.voice-button.recording{background:#b83a49;color:white}.voice-button:disabled{opacity:.5;cursor:wait}:global(html[data-theme="light"]) .voice-button{color:#535761}
         .composer{border-top:1px solid #24252c;padding:13px clamp(14px,2vw,24px) 12px;background:#111318}
