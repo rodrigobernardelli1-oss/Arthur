@@ -1,3 +1,4 @@
+import { saveBoletoChat } from "../../../../lib/boleto-server";
 import { testNotification } from "../../../../lib/push-format";
 import { adminClient, authenticatedUser, preferences, pushConfig, sendPush, validSubscription } from "../../../../lib/push-server";
 export const runtime="nodejs";
@@ -13,6 +14,7 @@ export async function POST(request) {
     if (body.action==="test_all") {
       const message=testNotification(body.scenario || "vencimento");
       if (!message) return reply({error:"Selecione um modelo de teste válido."},400);
+      if(body.scenario==="boleto")message.url=await saveBoletoChat(adminClient(),user.id,{test:true});
       const db=adminClient(), subscriptions=[];
       for (let offset=0;;offset+=500) {
         const {data,error}=await db.from("arthur_push_subscriptions").select("id,subscription")
@@ -57,6 +59,7 @@ export async function POST(request) {
     if (body.action==="test") {
       const message=testNotification(body.scenario || "vencimento");
       if (!message) return reply({error:"Selecione um modelo de teste válido."},400);
+      if(body.scenario==="boleto")message.url=await saveBoletoChat(db,user.id,{test:true});
       await sendPush(sub,message);
       return reply({sent:true});
     }

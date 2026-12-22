@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import Shell from "./Shell";
 import BuscarArthur from "./BuscarArthur";
 import {BUSCA_PASTA} from "../lib/busca-arthur";
+import BoletoAcoes from "./BoletoAcoes";
 import {MessageTime,ThinkingClock,ThinkingStage} from "./ChatTiming";
 import {elapsedSeconds} from "../lib/chat-tempos";
 import { preLink } from "../lib/pre-lancamentos";
@@ -40,7 +41,7 @@ async function chatUserId() {
   return result.data.user.id;
 }
 
-const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes", "📥 Pré-lançamento"];
+const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes", "📥 Pré-lançamento", "🧾 Boleto"];
 const ALL_FOLDERS = "Todas as pastas";
 const newId = () => window.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
 
@@ -535,9 +536,9 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setMessages(rows.map((row) => {
       const source = row.anexo?.origem === "ChatGPT" ? row.anexo?.sourceUrl : "";
       const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
-      const stored = (Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
+      const stored = (row.anexo?.tipo==="alerta_boleto" ? row.anexo.arquivos||[] : Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
       const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath, storageBucket: item.storageBucket }));
-      return { id:row.id, role: row.papel, timestamp:row.criado_em, seconds:jobTimes.get(row.request_id), requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
+      return { id:row.id, boletoItems:row.anexo?.tipo==="alerta_boleto"?row.anexo.boletos||[]:null, role: row.papel, timestamp:row.criado_em, seconds:jobTimes.get(row.request_id), requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
     }));
   }, []);
 
@@ -565,20 +566,22 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const extraFolders = modulesError ? [] : (moduleRows || []).map((item) => `${item.icone || "📁"} ${item.nome}`);
     setCustomFolders(extraFolders);
     setConversations(list);
-    const requested = new URLSearchParams(window.location.search).get("conversa");
-    let selectedId = preferredId || (list.some((item) => item.id === requested && !item.excluir_apos) ? requested : "") || window.localStorage.getItem(storageKey);
+    const params=new URLSearchParams(window.location.search);
+    const boletoFolder=params.get("pasta")==="boletos";
+    const requested = params.get("conversa") || (boletoFolder?list.find(c=>c.pasta==="🧾 Boleto"&&!c.excluir_apos&&!c.arquivado_em)?.id:"");
+    let selectedId = boletoFolder&&!requested?"":preferredId || (list.some((item) => item.id === requested && !item.excluir_apos) ? requested : "") || window.localStorage.getItem(storageKey);
     if (lockFolder && !activeList.some((item) => item.id === selectedId && (item.pasta || FOLDERS[0]) === initialFolder)) selectedId = "";
-    if (!list.some((item) => item.id === selectedId && !item.excluir_apos)) selectedId = lockFolder ? (activeList.find((item) => (item.pasta || FOLDERS[0]) === initialFolder)?.id || "") : (activeList[0]?.id || "");
+    if (!list.some((item) => item.id === selectedId && !item.excluir_apos)) selectedId = boletoFolder&&!requested?"":lockFolder ? (activeList.find((item) => (item.pasta || FOLDERS[0]) === initialFolder)?.id || "") : (activeList[0]?.id || "");
     if (!selectedId) {
       selectedId = newId();
-      const newFolder = lockFolder ? initialFolder : FOLDERS[0];
-      const { error: createError } = await supabase.from("arthur_conversas").insert({ id: selectedId, usuario_id:userId, titulo: "Nova conversa", pasta: newFolder });
+      const newFolder = boletoFolder?"🧾 Boleto":lockFolder ? initialFolder : FOLDERS[0];
+      const { error: createError } = await supabase.from("arthur_conversas").insert({ id: selectedId, usuario_id:userId, titulo: boletoFolder?"Boletos · Alertas":"Nova conversa", pasta: newFolder });
       if (createError) throw createError;
-      const created = { id: selectedId, titulo: "Nova conversa", pasta: lockFolder ? initialFolder : FOLDERS[0], criado_em: new Date().toISOString(), atualizado_em: new Date().toISOString() };
+      const created = { id: selectedId, titulo: boletoFolder?"Boletos · Alertas":"Nova conversa", pasta: newFolder, criado_em: new Date().toISOString(), atualizado_em: new Date().toISOString() };
       setConversations((old) => [created, ...old]);
     }
     setConversationId(selectedId);
-    setSelectedFolder(list.find((item) => item.id === selectedId)?.pasta || (lockFolder ? initialFolder : FOLDERS[0]));
+    setSelectedFolder(list.find((item) => item.id === selectedId)?.pasta || (boletoFolder?"🧾 Boleto":lockFolder ? initialFolder : FOLDERS[0]));
     window.localStorage.setItem(storageKey, selectedId);
     await loadConversationMessages(selectedId);
   }, [initialFolder, loadConversationMessages, lockFolder, storageKey]);
@@ -1007,7 +1010,8 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
                 <div>{message.role==="assistant" && message.content.startsWith("**Backup · Backup diário")
                   ? <BackupMessage content={message.content}/>
                   : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
-                {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && <PropostasArthur requestId={message.requestId} />}
+                {message.boletoItems?.length>0 && <BoletoAcoes items={message.boletoItems}/>}
+                {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && !message.requestId.startsWith("boleto:") && <PropostasArthur requestId={message.requestId} />}
                 {message.role === "assistant" && message.pdf && <PdfReportAttachment file={message.pdf} />}
                 {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
               </div>
