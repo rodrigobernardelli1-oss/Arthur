@@ -1088,7 +1088,8 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         .history-warning{padding:10px 14px;background:#332b1b;color:#edd58e;border-bottom:1px solid #514429;font-size:12px}
         .older-messages{align-self:center;border:1px solid #8885;border-radius:20px;background:transparent;color:inherit;padding:7px 12px;cursor:pointer;font:inherit;font-size:12px}
         .message-list{flex:1;overflow-y:auto;padding:clamp(18px,3vw,34px);display:flex;flex-direction:column;gap:18px;scrollbar-color:#383a42 transparent;scrollbar-width:thin}
-        .message-time{font-size:11px;line-height:1.4;color:#858792;margin-bottom:5px;font-weight:400;letter-spacing:.01em}
+        .message-time{font-size:11px;line-height:1.4;color:#7892ae;margin-bottom:5px;font-weight:400;letter-spacing:.01em}
+        :global(html[data-theme="light"]) .message-time{color:#526b89}
         .thinking-clock{font-variant-numeric:tabular-nums}
         .bubble{max-width:min(820px,88%);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.72;padding:9px 0;border:0;font-size:14px;color:#e4e4e8}
         .assistant-bubble{align-self:center;width:min(820px,100%);min-width:0;background:transparent;white-space:normal}
