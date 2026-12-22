@@ -1,0 +1,124 @@
+"use client";
+import {useCallback,useEffect,useRef,useState} from "react";
+import {supabase} from "../lib/supabase";
+const stamp=d=>d?new Date(d).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"";
+async function api(action,body={}){
+ const {data}=await supabase.auth.getSession();
+ if(!data.session)throw new Error("Entre novamente no Arthur.");
+ const r=await fetch("/api/suporte",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+data.session.access_token},body:JSON.stringify({action,...body}),cache:"no-store"});
+ const result=await r.json();if(!r.ok)throw new Error(result.error||"Falha no suporte.");return result;
+}
+export default function SupportChat(){
+ const [open,setOpen]=useState(false),[staff,setStaff]=useState(false),[threads,setThreads]=useState([]),[thread,setThread]=useState(""),
+ [messages,setMessages]=useState([]),[presence,setPresence]=useState(null),[text,setText]=useState(""),[files,setFiles]=useState([]),
+ [kind,setKind]=useState("mensagem"),[busy,setBusy]=useState(false),[error,setError]=useState(""),[history,setHistory]=useState(null);
+ const list=useRef(null),input=useRef(null),typing=useRef(0),lastTyping=useRef(0),selected=useRef("");
+ const reload=useCallback(async(id,visible=true)=>{
+  if(!id)return;
+  const r=await api("read",{thread:id,visible});
+  if(selected.current!==id)return;
+  setMessages(old=>JSON.stringify(old)===JSON.stringify(r.messages)?old:r.messages);
+  setPresence(r.presence);
+ },[]);
+ useEffect(()=>{selected.current=thread;},[thread]);
+ useEffect(()=>{
+  let alive=true;
+  api("open").then(r=>{if(!alive)return;setStaff(r.staff);setThreads(r.threads);if(!r.staff&&r.threads[0])setThread(r.threads[0].id);}).catch(()=>{});
+  const heartbeat=()=>{if(!document.hidden)void api("presence",{typing:Date.now()-typing.current<6000}).catch(()=>{});};
+  heartbeat();const timer=setInterval(heartbeat,12000);document.addEventListener("visibilitychange",heartbeat);
+  return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",heartbeat);};
+ },[]);
+ useEffect(()=>{
+  if(!open)return;let alive=true;
+  const tick=async()=>{
+   if(document.hidden)return;
+   try{
+    const r=await api("open");if(!alive)return;
+    setStaff(r.staff);setThreads(r.threads);
+    if(!r.staff&&r.threads[0])setThread(r.threads[0].id);
+    if(selected.current)await reload(selected.current,true);
+   }catch(e){if(alive)setError(e.message);}
+  };
+  void tick();const timer=setInterval(tick,5000);return()=>{alive=false;clearInterval(timer);};
+ },[open,reload]);
+ useEffect(()=>{if(open&&thread){setMessages([]);setPresence(null);setError("");void reload(thread,true).catch(e=>setError(e.message));}},[open,thread,reload]);
+ useEffect(()=>{const el=list.current;if(el)el.scrollTop=el.scrollHeight;},[messages,open]);
+ useEffect(()=>{
+  const improve=()=>{setKind("melhoria");setOpen(true);setHistory(null);};
+  window.addEventListener("arthur-support-improvement",improve);return()=>window.removeEventListener("arthur-support-improvement",improve);
+ },[]);
+ async function send(){
+  if(!thread||busy||(!text.trim()&&!files.length))return;
+  setBusy(true);setError("");
+  try{
+   let attachments=[];
+   if(files.length){
+    const {uploads}=await api("upload",{thread,files:files.map(f=>({name:f.name,size:f.size,type:f.type}))});
+    attachments=await Promise.all(uploads.map(async(u,i)=>{
+     const {error:e}=await supabase.storage.from("arthur-anexos").uploadToSignedUrl(u.path,u.token,files[i],{contentType:files[i].type||"application/octet-stream"});
+     if(e)throw new Error("Não foi possível anexar "+files[i].name);
+     return {path:u.path,name:u.name,type:u.type};
+    }));
+   }
+   await api("send",{thread,text,files:attachments,tipo:kind});setText("");setFiles([]);setKind("mensagem");typing.current=0;
+   await reload(thread,true);
+  }catch(e){setError(e.message);}finally{setBusy(false);}
+ }
+ async function resolve(id,status){
+  setBusy(true);setError("");
+  try{await api("resolve",{thread,id,status});await reload(thread,true);}catch(e){setError(e.message);}finally{setBusy(false);}
+ }
+ async function download(f){
+  try{const r=await api("download",{thread,path:f.path});const a=document.createElement("a");a.href=r.url;a.target="_blank";a.rel="noreferrer";a.click();}
+  catch(e){setError(e.message);}
+ }
+ async function viewHistory(id){
+  setError("");try{const r=await api(id?"history_messages":"history",id?{id}:{});setHistory(id?{messages:r.messages}:{conversations:r.conversations});}catch(e){setError(e.message);}
+ }
+ const online=presence?.visto_em&&Date.now()-Date.parse(presence.visto_em)<35000;
+ const isTyping=online&&Date.parse(presence?.digitando_ate||"")>Date.now();
+ return <>
+  <button className="support-launch" type="button" aria-label="Abrir suporte" onClick={()=>{setOpen(v=>!v);setError("");}}>💬 <span>Suporte</span></button>
+  {open&&<section className="support-panel" aria-label="Suporte Arthur">
+   <header><div><strong>💬 {staff?"Elias · Suporte":"Suporte Arthur"}</strong>
+    <small><i className={online?"online":""}/> {isTyping?"Digitando…":online?"Online":presence?.visto_em?"Visto por último "+stamp(presence.visto_em):"Offline"}</small></div>
+    <button type="button" onClick={()=>setOpen(false)} aria-label="Fechar suporte">×</button></header>
+   {staff&&<div className="support-inbox"><select value={thread} onChange={e=>{setThread(e.target.value);setHistory(null);}}>
+    <option value="">Selecionar conversa</option>{threads.map(t=><option key={t.id} value={t.id}>{t.nome}</option>)}</select>
+    <button type="button" onClick={()=>void viewHistory()}>Chats do Arthur</button></div>}
+   {history&&staff?<div className="support-history"><button onClick={()=>setHistory(null)}>← Voltar ao suporte</button>
+    {history.conversations?.map(c=><button key={c.id} onClick={()=>void viewHistory(c.id)}>{c.titulo} · {c.pasta}</button>)}
+    {history.messages?.map(m=><p key={m.id}><b>{m.papel}</b> · {m.conteudo}</p>)}</div>:
+   <div className="support-messages" ref={list}>
+    {!thread&&<p>Selecione uma conversa para responder.</p>}
+    {messages.map(m=><article key={m.id} className={m.origem===(staff?"suporte":"usuario")?"mine":""}>
+     {m.tipo==="melhoria"&&<b>🛠 Pedido de melhoria · {m.situacao}</b>}
+     <div>{m.texto}</div>
+     {m.texto&&<button type="button" aria-label="Copiar mensagem" onClick={()=>void navigator.clipboard?.writeText(m.texto).catch(()=>setError("Não foi possível copiar."))}>Copiar</button>}
+     {(m.arquivos||[]).map(f=><button key={f.path} onClick={()=>void download(f)}>📎 {f.name}</button>)}
+     {staff&&m.tipo==="melhoria"&&m.situacao==="aberta"&&<div><button disabled={busy} onClick={()=>void resolve(m.id,"feita")}>✓ Marcar como feito</button> <button disabled={busy} onClick={()=>void resolve(m.id,"aprovada")}>Aprovar</button></div>}
+     <small>{stamp(m.criado_em)} {m.origem===(staff?"suporte":"usuario")&&<span style={{color:m.visto_em?"#54aaff":"inherit"}} title={m.visto_em?"Visualizada":m.entregue_em?"Entregue":"Enviada"}>{m.entregue_em?" ✓✓":" ✓"}</span>}</small>
+    </article>)}
+   </div>}
+   {!history&&thread&&<footer>
+    {!staff&&<select value={kind} onChange={e=>setKind(e.target.value)}><option value="mensagem">Mensagem</option><option value="melhoria">🛠 Solicitar melhoria</option></select>}
+    <textarea value={text} onChange={e=>{setText(e.target.value);typing.current=Date.now();if(typing.current-lastTyping.current>2500){lastTyping.current=typing.current;void api("presence",{typing:true}).catch(()=>{});}}} placeholder={kind==="melhoria"?"Descreva o ajuste desejado…":"Escreva uma mensagem…"} rows={2}/>
+    {!!files.length&&<div>{files.map((f,i)=><button key={i} onClick={()=>setFiles(old=>old.filter((_,n)=>n!==i))}>× {f.name}</button>)}</div>}
+    <div><input ref={input} type="file" multiple hidden onChange={e=>{const f=Array.from(e.target.files||[]);e.target.value="";if(f.some(x=>x.size>15*1024*1024)||files.length+f.length>10){setError("Até 10 arquivos de 15 MB.");return;}setError("");setFiles(old=>[...old,...f]);}}/>
+    <button type="button" disabled={busy} onClick={()=>input.current?.click()}>📎 Anexar</button> <button type="button" disabled={busy||(!text.trim()&&!files.length)} onClick={()=>void send()}>{busy?"Enviando…":"Enviar"}</button></div>
+   </footer>}
+   {error&&<p className="support-error" role="alert">{error}</p>}
+  </section>}
+  <style jsx global>{`
+   .support-launch{position:fixed;right:18px;bottom:18px;z-index:80;border:1px solid #727582;border-radius:24px;background:#242733;color:#fff;padding:10px 14px;box-shadow:0 3px 15px #0004;cursor:pointer}
+   .support-panel{position:fixed;right:18px;bottom:68px;z-index:81;width:min(370px,calc(100vw - 24px));height:min(550px,calc(100dvh - 90px));display:flex;flex-direction:column;background:#20232b;color:#f3f3f5;border:1px solid #555965;border-radius:16px;box-shadow:0 8px 32px #0006;overflow:hidden}
+   .support-panel header,.support-panel footer,.support-inbox{padding:12px;display:flex;gap:8px;align-items:center;justify-content:space-between;background:#282c36}
+   .support-panel header small,.support-panel article small{display:block;font-size:11px;opacity:.8;margin-top:4px}.support-panel i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#777}.support-panel i.online{background:#36c978}
+   .support-panel button,.support-panel select{border:1px solid #7776;border-radius:8px;background:#8882;color:inherit;padding:6px 9px;cursor:pointer;font:inherit}.support-panel select option{color:#222;background:white}
+   .support-messages,.support-history{flex:1;min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+   .support-panel article{max-width:88%;background:#353943;border-radius:12px;padding:9px;white-space:pre-wrap;overflow-wrap:anywhere}.support-panel article.mine{align-self:flex-end;background:#284e43}
+   .support-panel footer{display:grid;justify-content:stretch}.support-panel textarea{resize:vertical;min-height:48px;background:#171a20;color:inherit;border:1px solid #7776;border-radius:8px;padding:8px;font:inherit}.support-error{color:#ffb7b7;padding:5px 12px;font-size:12px}
+   @media(max-width:760px){.support-launch{right:10px;bottom:max(8px,env(safe-area-inset-bottom));padding:8px}.support-launch span{display:none}.support-panel{right:10px;bottom:48px}}
+  `}</style>
+ </>;
+}

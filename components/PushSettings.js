@@ -45,7 +45,7 @@ export default function PushSettings() {
       if (result!=="granted") throw new Error("Permita notificações nas configurações do navegador ou do aparelho.");
       const config=await fetch("/api/push/config",{cache:"no-store"}).then(r=>r.json());
       if (!config.ready) throw new Error("As notificações ainda precisam ser configuradas pelo administrador.");
-      const registration=await navigator.serviceWorker.register("/arthur-push-sw.js",{scope:"/"});
+      const registration=await navigator.serviceWorker.register("/arthur-push-sw.js?v=2",{scope:"/",updateViaCache:"none"});
       await navigator.serviceWorker.ready;
       const sub=await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
         userVisibleOnly:true,applicationServerKey:publicKeyBytes(config.publicKey)

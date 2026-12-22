@@ -5,6 +5,7 @@ import { supabase } from "../lib/supabase";
 import { removePushOnLogout } from "../lib/push-client";
 import { AREAS, preLink } from "../lib/pre-lancamentos";
 import PushSoundListener from "./PushSoundListener";
+import SupportChat from "./SupportChat";
 import { runSavedSync } from "../lib/sector-sync-store";
 export const MODULOS = [
   ["financeiro", "💲 Financeiro"], ["producao", "🏭 Produção e OS"], ["logistica", "🚚 Logística e Veículos"],
@@ -16,7 +17,7 @@ export default function Shell({ titulo, sub, children, mobileCompact = false }) 
   useEffect(() => {
     const savedTheme = window.localStorage.getItem("arthur-theme");
     document.documentElement.dataset.theme = savedTheme === "light" ? "light" : "dark";
-    supabase.auth.getSession().then(({ data }) => { if (!data.session) window.location.href = "/login"; else setOk(true); });
+    supabase.auth.getSession().then(({ data }) => { if (!data.session) window.location.href = "/login?next="+encodeURIComponent(window.location.pathname+window.location.search); else setOk(true); });
   }, []);
   useEffect(() => {
     if (!ok) return;
@@ -28,6 +29,7 @@ export default function Shell({ titulo, sub, children, mobileCompact = false }) 
   return (
     <div className={"shell " + (mobileCompact ? "mobile-chat-shell" : "")}>
       <PushSoundListener />
+      <SupportChat />
       <nav className="menu">
         <h1>Arthur 3.0</h1>
         <a href={preLink(AREAS.some(([k])=>path==="/"+k)?path.slice(1):null)} className={path==="/pre-lancamentos"?"on":""}>📥 Pré-lançamentos</a>

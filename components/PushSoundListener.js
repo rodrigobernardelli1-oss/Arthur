@@ -3,6 +3,12 @@ import { useEffect } from "react";
 import { cashSoundEnabled, unlockCashSound, playCashSound } from "../lib/cash-sound";
 export default function PushSoundListener() {
   useEffect(()=>{
+    // Atualiza o worker já instalado para que os links novos sejam reconhecidos.
+    if("serviceWorker" in navigator) {
+      void navigator.serviceWorker.getRegistration("/").then(reg=>{
+        if(reg)return navigator.serviceWorker.register("/arthur-push-sw.js?v=2",{scope:"/",updateViaCache:"none"});
+      }).catch(()=>{});
+    }
     const unlock=()=>{if (cashSoundEnabled()) void unlockCashSound();};
     const receive=e=>{
       if (e.data?.type==="ARTHUR_PUSH_SOUND" && cashSoundEnabled() && document.visibilityState==="visible")

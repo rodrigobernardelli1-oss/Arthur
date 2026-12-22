@@ -6,7 +6,10 @@ export default function Login() {
   async function entrar(e) {
     e.preventDefault(); setErro("");
     const { error } = await supabase.auth.signInWithPassword({ email, password: senha });
-    if (error) setErro("E-mail ou senha incorretos."); else window.location.href = "/financeiro";
+    if (error) setErro("E-mail ou senha incorretos."); else {
+      const next=new URLSearchParams(window.location.search).get("next")||"";
+      window.location.href=next.startsWith("/")&&!next.startsWith("//")&&!next.includes("\\")?next:"/financeiro";
+    }
   }
   return (
     <form className="login" onSubmit={entrar}>
