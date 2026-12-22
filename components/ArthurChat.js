@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Shell from "./Shell";
-import { areaFromFolder, preLink } from "../lib/pre-lancamentos";
+import { preLink } from "../lib/pre-lancamentos";
 import { useChatOrganization, ChatActions, ChatPinMark, ChatOrganizationStyles } from "./ChatOrganization";
 import { forgetLocalConversation } from "../lib/chat-organization";
 import { PropostasArthur, RegistrosSetor } from "./AcoesArthur";
@@ -36,7 +36,7 @@ async function chatUserId() {
   return result.data.user.id;
 }
 
-const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes"];
+const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes", "📥 Pré-lançamento"];
 const ALL_FOLDERS = "Todas as pastas";
 const newId = () => window.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
 
@@ -908,7 +908,6 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
       <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
         {mobileSidebarOpen ? <button type="button" className="mobile-sidebar-overlay" aria-label="Fechar histórico" onClick={() => setMobileSidebarOpen(false)} /> : null}
         <aside className={"chat-sidebar " + (mobileSidebarOpen ? "mobile-visible" : "")}>
-          <a className="saved-responses-button" href={preLink(selectedFolder===ALL_FOLDERS?null:areaFromFolder(selectedFolder))}>📥 Pré-lançamentos</a>
           <button type="button" className="saved-responses-button" onClick={() => setSavedOpen(!savedOpen)} aria-expanded={savedOpen}>🔖 Mensagens salvas {savedResponses.length ? `(${savedResponses.length})` : ""}</button>
           {savedOpen && <div className="saved-response-list">
             {savedResponses.length ? savedResponses.map(([id, value]) => <button type="button" key={id} onClick={() => goToResponse(id, value.conversationId)} disabled={busy || switching}>
@@ -945,6 +944,10 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             </div>
             <button type="button" className="mobile-new-chat" onClick={() => createConversation()} disabled={busy || switching} aria-label={artMode ? "Nova conferência" : "Nova conversa"}>＋</button>
           </div>
+          {selectedFolder === "📥 Pré-lançamento" && <div className="pre-chat-intro">
+            <div><strong>📥 Pré-lançamento</strong><p>Converse com Arthur para preparar lançamentos de qualquer módulo. Confira a proposta e confirme quando estiver pronto.</p></div>
+            <a href={preLink(null)}>Ver propostas</a>
+          </div>}
           {artMode && <div className="art-overview">
             <div className="art-overview-heading"><span className="art-icon">✦</span><div><strong>Bancada de Conferência Mega Sul</strong><small>Envie até 3 arquivos para uma revisão técnica comparativa.</small></div></div>
             <div className="art-steps"><span><b>1</b> Arquivos e REF</span><i></i><span><b>2</b> Faca, medidas e impressão</span><i></i><span><b>3</b> Parecer final</span></div>
@@ -1035,6 +1038,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         .new-chat{width:100%;text-align:left;background:#191a20;color:#ececf1;border:1px solid #30323a;border-radius:10px;padding:10px 12px;cursor:pointer;font:inherit;font-size:13px;transition:background .16s,border-color .16s}
         .new-chat:hover,.chat-item:hover,.folder-item:hover{background:#202127}
         .chat-list-label{margin:19px 9px 8px;color:#858792;font-size:10px;text-transform:uppercase;letter-spacing:.1em;font-weight:650}
+        .pre-chat-intro{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 15px;border:1px solid #8884;border-radius:12px;margin:8px 0;font-size:13px}.pre-chat-intro p{margin:4px 0 0;opacity:.75}.pre-chat-intro a{white-space:nowrap;color:inherit;text-decoration:underline}
         .folder-list{overflow-y:auto;max-height:42%;display:flex;flex-direction:column;gap:2px}
         .folder-item{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;border:0;border-radius:8px;background:transparent;color:#b8b9c1;padding:8px 10px;cursor:pointer;font:inherit;font-size:12.5px;transition:background .16s,color .16s}
         .folder-item.active{background:#24252c;color:#f4f4f6}
