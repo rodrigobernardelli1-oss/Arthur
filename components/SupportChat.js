@@ -28,7 +28,15 @@ export default function SupportChat(){
  useEffect(()=>{selected.current=thread;},[thread]);
  useEffect(()=>{
   let alive=true;
-  api("open").then(r=>{if(!alive)return;setStaff(r.staff);setThreads(r.threads);if(!r.staff&&r.threads[0])setThread(r.threads[0].id);}).catch(()=>{});
+  api("open").then(r=>{if(!alive)return;setStaff(r.staff);setThreads(r.threads);
+   const params=new URLSearchParams(window.location.search),requested=params.get("thread");
+   if(params.get("suporte")==="1"){
+    setOpen(true);
+    const target=r.threads.find(t=>t.id===requested);
+    if(target)setThread(target.id);
+   }
+   if(!r.staff&&r.threads[0])setThread(r.threads[0].id);
+  }).catch(()=>{});
   const heartbeat=()=>{if(!document.hidden)void api("presence",{typing:Date.now()-typing.current<6000}).catch(()=>{});};
   heartbeat();const timer=setInterval(heartbeat,12000);document.addEventListener("visibilitychange",heartbeat);
   return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",heartbeat);};
@@ -50,9 +58,9 @@ export default function SupportChat(){
     }
    }catch{}finally{checking=false;}
   };
-  void check();const timer=setInterval(check,10000);
-  document.addEventListener("visibilitychange",check);
-  return()=>{alive=false;clearInterval(timer);clearTimeout(previewTimer.current);document.removeEventListener("visibilitychange",check);};
+  void check();const timer=setInterval(check,2500);
+  document.addEventListener("visibilitychange",check);window.addEventListener("focus",check);
+  return()=>{alive=false;clearInterval(timer);clearTimeout(previewTimer.current);document.removeEventListener("visibilitychange",check);window.removeEventListener("focus",check);};
  },[]);
  function openNotice(){
   if(preview?.conversa_id){selected.current=preview.conversa_id;setThread(preview.conversa_id);}
@@ -66,12 +74,12 @@ export default function SupportChat(){
     const r=await api("open");if(!alive)return;
     setStaff(r.staff);setThreads(r.threads);
     if(!r.staff&&r.threads[0])setThread(r.threads[0].id);
-    if(selected.current)await reload(selected.current,true);
+    if(selected.current)await reload(selected.current,!document.hidden&&document.hasFocus()&&!history);
    }catch(e){if(alive)setError(e.message);}
   };
-  void tick();const timer=setInterval(tick,5000);return()=>{alive=false;clearInterval(timer);};
- },[open,reload]);
- useEffect(()=>{if(open&&thread){setMessages([]);setPresence(null);setReply(null);setFavorites([]);setOnlyFavorites(false);setError("");void reload(thread,true).catch(e=>setError(e.message));}},[open,thread,reload]);
+  void tick();const timer=setInterval(tick,2500);document.addEventListener("visibilitychange",tick);window.addEventListener("focus",tick);return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",tick);window.removeEventListener("focus",tick);};
+ },[open,reload,history]);
+ useEffect(()=>{if(open&&thread){setMessages([]);setPresence(null);setReply(null);setFavorites([]);setOnlyFavorites(false);setError("");void reload(thread,!document.hidden&&document.hasFocus()&&!history).catch(e=>setError(e.message));}},[open,thread,reload]);
  useEffect(()=>{const el=list.current;if(el)el.scrollTop=el.scrollHeight;},[messages,open]);
  useEffect(()=>{
   const improve=()=>{setKind("melhoria");setOpen(true);setHistory(null);};
@@ -115,7 +123,7 @@ export default function SupportChat(){
  const isTyping=online&&Date.parse(presence?.digitando_ate||"")>Date.now();
  return <>
   <button className="support-launch" type="button" aria-label="Abrir suporte" onClick={()=>{setOpen(v=>!v);setError("");}}>💬 <span>Suporte</span>{unread>0&&<b className="support-unread" aria-label={unread+" mensagens não lidas"}>{unread>99?"99+":unread}</b>}</button>
-  {preview&&!open&&<button type="button" className="support-notice" onClick={openNotice}>
+  {preview&&(!open||(staff&&preview.conversa_id!==thread))&&<button type="button" className="support-notice" onClick={openNotice}>
    <strong>{preview.nome||"Suporte"}</strong><span>{preview.texto||"📎 Arquivo recebido"}</span>
   </button>}
   {open&&<section className="support-panel" aria-label="Suporte Arthur">
