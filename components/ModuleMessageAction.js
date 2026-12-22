@@ -20,8 +20,13 @@ export default function ModuleMessageAction({content,folder}){
   try{
    const d=area==="financeiro"?{tipo:form.tipo,descricao:form.descricao,favorecido:form.favorecido,documento:form.documento,valor:Number(form.valor),vencimento:form.vencimento,status:"aberto",detalhes:form.detalhes}:
     {setor:area,referencia:form.referencia,descricao:form.descricao,data:form.data,detalhes:form.detalhes};
-   await criarPreLancamento(area==="financeiro"?"criar_financeiro":"registrar_setor",d,form.descricao);
-   setMode("");setNotice("Pré-lançamento criado. Confirme para gravar no módulo.");
+   const id=await criarPreLancamento(area==="financeiro"?"criar_financeiro":"registrar_setor",d,form.descricao);
+   setMode("");
+   const {data:result,error}=await supabase.rpc("arthur_decidir_acao",{p_id:id,p_confirmar:true});
+   if(error||result?.status!=="confirmada"){
+    setNotice("Pré-lançamento salvo. Confira e confirme em Pré-lançamentos. "+(error?.message||""));return;
+   }
+   setNotice("Registro confirmado e gravado no módulo. ID "+result.resultado?.id+".");
   }catch(e){setNotice(e.message);}finally{setBusy(false);}
  }
  async function search(){
@@ -60,7 +65,7 @@ export default function ModuleMessageAction({content,folder}){
       {input("Favorecido","favorecido")}{input("Documento","documento")}{input("Valor em reais","valor","number")}{input("Vencimento","vencimento","date")}
      </>:<>{input("Referência / OS / placa","referencia")}{input("Data","data","date")}</>}
      <label>Detalhes<textarea style={field} value={form.detalhes} onChange={e=>change("detalhes",e.target.value)} rows={4}/></label>
-     <button style={btn} disabled={busy} onClick={()=>void add()}>Preparar pré-lançamento</button>
+     <button style={btn} disabled={busy} onClick={()=>void add()}>Confirmar e adicionar ao módulo</button>
     </>:<>
      <input style={field} value={query} placeholder="Nome ou referência" onChange={e=>setQuery(e.target.value)}/>
      <button style={btn} disabled={busy} onClick={()=>void search()}>Buscar registros</button>

@@ -26,7 +26,12 @@ export async function POST(request) {
       const url=await saveBoletoChat(db,user.id,{rows,today,hour,manual:true});
       let sent=0,failed=0;
       for(let i=0;i<subs.length;i+=10)await Promise.all(subs.slice(i,i+10).map(async s=>{
-        try{await sendPush(s.subscription,boletoPush(rows,true,url,today,hour));sent++;}
+        try{
+          await sendPush(s.subscription,boletoPush(rows,true,url,today,hour));sent++;
+          const stamp=new Date().toISOString();
+          const {error}=await db.from("arthur_push_deliveries").upsert({subscription_id:s.id,local_day:today,claimed_at:stamp,sent_at:stamp},{onConflict:"subscription_id,local_day"});
+          if(error)console.error("Não foi possível registrar a entrega manual.");
+        }
         catch(e){failed++;if([404,410].includes(e?.statusCode))await db.from("arthur_push_subscriptions").delete().eq("id",s.id).eq("user_id",user.id);}
       }));
       return reply({sent,failed,total:subs.length,boletos:rows.length,uncertain:due.uncertain});
