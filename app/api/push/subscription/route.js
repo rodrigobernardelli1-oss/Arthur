@@ -69,10 +69,18 @@ export async function POST(request) {
     const own=existing?.user_id===user.id;
     if (body.action==="status") return reply({enabled:own,preferences:preferences(own?existing.preferences:{})});
     if (body.action==="save") {
-      const prefs=preferences(body.preferences||{});
+      let prefs=preferences(body.preferences||{});
+      if(!own){
+        const {data:prior,error:priorError}=await db.from(table).select("preferences").eq("user_id",user.id).order("updated_at",{ascending:false}).limit(1).maybeSingle();
+        if(priorError)throw priorError;
+        if(prior)prefs=preferences(prior.preferences);
+      }
       const {error}=await db.from(table).upsert({endpoint:sub.endpoint,user_id:user.id,
         subscription:sub,preferences:prefs,updated_at:new Date().toISOString()},{onConflict:"endpoint"});
       if (error) throw error;
+      // A agenda de boletos é compartilhada pela conta em todos os aparelhos.
+      const {error:syncError}=await db.from(table).update({preferences:prefs,updated_at:new Date().toISOString()}).eq("user_id",user.id);
+      if(syncError)throw syncError;
       return reply({enabled:true,preferences:prefs});
     }
     if (!own) return reply({error:"Este aparelho ainda não está vinculado à sua conta."},404);
