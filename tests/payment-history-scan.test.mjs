@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {paymentHistoryIntent, paymentMentions, scanPaymentHistory, formatPaymentHistory,
-  reportedPaymentIntent, reportedPaymentDate, reconcileReportedPayments} from "../lib/payment-history-scan.js";
+  reportedPaymentIntent, reportedPaymentDate, reconcileReportedPayments, resolvePaymentConflicts} from "../lib/payment-history-scan.js";
 
 const today="2026-12-22";
 test("datas e pedidos de pagamento",()=>{
@@ -61,4 +61,13 @@ test("baixa somente título único e preserva ambiguidade",async()=>{
  const r=await reconcileReportedPayments(db,"u",result,x=>x,today);
  assert.equal(r.saved,1);assert.equal(r.pending,1);assert.equal(db.writes.length,1);
  assert.equal(db.writes[0].dados.registro_id,"1");assert.equal(db.writes[0].dados.data_assumida,true);
+});
+
+test("cadastro antigo aberto não sobrescreve baixa com documento e valor idênticos",()=>{
+ const result={rows:[{id:1,source:"financeiro_lancamentos",status:"pago",favorecido:"Posto Central",documento:"123",valor:200}],
+  openRows:[{id:9,source:"contas_pagar",fornecedor:"Posto Central",documento:"123",valor:200},
+   {id:10,source:"contas_pagar",fornecedor:"Posto Central",documento:"124",valor:200}]};
+ resolvePaymentConflicts(result);
+ assert.equal(result.openRows.length,1);assert.equal(result.openRows[0].documento,"124");
+ assert.equal(result.legacyConflicts.length,1);
 });
