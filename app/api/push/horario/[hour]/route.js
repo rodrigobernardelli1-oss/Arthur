@@ -15,11 +15,16 @@ export async function GET(request,{params}){
  try{
   const db=adminClient(),subs=[];
   for(let pos=0;;pos+=500){
-   const {data,error}=await db.from("arthur_push_subscriptions").select("id,user_id,subscription,preferences").order("id").range(pos,pos+499);
+   const {data,error}=await db.from("arthur_push_subscriptions").select("id,user_id,subscription,preferences,updated_at").order("id").range(pos,pos+499);
    if(error)throw error;subs.push(...(data||[]));if(!data||data.length<500)break;
    if(pos>=5000)throw new Error("Limite de aparelhos excedido.");
   }
-  const eligible=subs.map(s=>({...s,p:preferences(s.preferences)})).map(s=>({...s,
+  const latest=new Map();
+  for(const sub of subs){
+   const prev=latest.get(sub.user_id);
+   if(!prev||String(sub.updated_at||"")>String(prev.updated_at||""))latest.set(sub.user_id,sub);
+  }
+  const eligible=subs.map(s=>({...s,p:preferences(latest.get(s.user_id)?.preferences)})).map(s=>({...s,
    boleto:s.p.boletoEnabled&&s.p.boletoDays.includes(weekday(today))&&s.p.boletoHours.includes(hour),
    legacy:hour===8&&(s.p.daily||s.p.lowBalance)
   })).filter(s=>s.boleto||s.legacy);
