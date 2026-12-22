@@ -122,7 +122,7 @@ const SOURCES = {
   }
 };
 
-const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes", "📥 Pré-lançamento"];
+const FOLDERS = ["💲 Financeiro", "🏭 Produção e OS", "🚚 Logística e Veículos", "📦 Compras e Estoque", "🤝 Comercial e Clientes", "📊 Auditoria e Balanços", "🎨 Conferência de Artes", "📥 Pré-lançamento", "🧾 Boleto"];
 
 const SYSTEM = `
 ## Continuidade dos quatro chats do projeto
@@ -195,6 +195,7 @@ const FOLDER_CONTEXT = {
   "📦 Compras e Estoque": "Priorize material, fornecedor, OS, quantidade, custo, comprado e pendente. Não duplique registros.",
   "🤝 Comercial e Clientes": "Priorize cliente, orçamento, prospecção e prazo. Identifique o que é confirmado e o que é sugestão.",
   "📊 Auditoria e Balanços": "Priorize conferência cruzada, totais, diferenças e origem de cada dado; mantenha itens individualizados.",
+  "🧾 Boleto": "Consulte os boletos e as baixas atuais no financeiro. Confirme alterações pelo botão de proposta antes de registrar pagamentos.",
   "📥 Pré-lançamento": "Você está no chat de pré-lançamentos. Ajude a preparar lançamentos financeiros e operacionais de qualquer módulo. Identifique o módulo e confira os registros existentes para evitar duplicidade. Se faltarem dados essenciais, pergunte objetivamente. Para uma solicitação concreta use propor_acao e apresente a proposta para confirmação na interface. Nunca trate a proposta como gravada antes de o usuário confirmar pelo botão. Se for apenas uma consulta ou hipótese, responda normalmente.",
   "🎨 Conferência de Artes": "Priorize a leitura visual do arquivo anexado, compare com o pedido e descreva alterações e dúvidas antes de aprovar."
 };

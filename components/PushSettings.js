@@ -4,7 +4,9 @@ import { supabase } from "../lib/supabase";
 import { useEffect, useState } from "react";
 import { TEST_SCENARIOS } from "../lib/push-format";
 import { currentSubscription, publicKeyBytes, pushRequest, broadcastPushTest } from "../lib/push-client";
-const initial={due:true,leadDays:1,daily:false,lowBalance:false,threshold:0,showAmounts:false};
+const initial={due:true,leadDays:7,daily:false,lowBalance:false,threshold:0,showAmounts:false,
+  boletoEnabled:true,boletoDays:[1,2,3,4,5],boletoHours:[8,14],boletoLead:[3,5,7],boletoOverdue:true,boletoToday:true,boletoDetails:true};
+const weekdays=["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
 export default function PushSettings() {
   const [prefs,setPrefs]=useState(initial),[ready,setReady]=useState(false),[supported,setSupported]=useState(false);
   const [enabled,setEnabled]=useState(false),[busy,setBusy]=useState(true),[notice,setNotice]=useState(""),[permission,setPermission]=useState("default");
@@ -34,6 +36,7 @@ export default function PushSettings() {
     return ()=>{active=false;};
   },[]);
   const change=(key,value)=>setPrefs(p=>({...p,[key]:value}));
+  const toggle=(key,n)=>setPrefs(p=>({...p,[key]:p[key].includes(n)?p[key].filter(v=>v!==n):[...p[key],n].sort((a,b)=>a-b)}));
   async function enable() {
     setBusy(true);setNotice("");
     try {
@@ -51,10 +54,10 @@ export default function PushSettings() {
     } catch(e) {setNotice(e.message||"Não foi possível ativar as notificações.");}
     finally {setBusy(false);}
   }
-  async function testAll() {
+  async function testAll(model) {
     setBusy(true);setNotice("");
     try {
-      const {sent,failed,total}=await broadcastPushTest(scenario);
+      const {sent,failed,total}=await broadcastPushTest(model||scenario);
       setNotice(total ? "Teste enviado a "+sent+" de "+total+" aparelho(s) vinculado(s). Falhas: "+failed+"." : "Nenhum aparelho vinculado à sua conta. Ative as notificações em cada aparelho.");
     } catch(e) {setNotice(e.message||"Não foi possível enviar o teste.");}
     finally {setBusy(false);}
@@ -77,7 +80,7 @@ export default function PushSettings() {
     <div className="section-heading"><span className="section-symbol">🔔</span><div><h3>Notificações</h3><p>Receba alertas financeiros neste aparelho, inclusive com o Arthur fechado.</p></div></div>
     <div className="settings-card">
       <h4>Notificações neste aparelho</h4>
-      <p className="field-hint">{enabled?"Ativas neste aparelho.":"Desativadas neste aparelho."} Os avisos diários são programados para as 08h de Brasília.</p>
+      <p className="field-hint">{enabled?"Ativas neste aparelho.":"Desativadas neste aparelho."} Os horários dos boletos são configurados abaixo, no fuso de Brasília.</p>
       {iosBrowser && <p className="field-hint">No iPhone ou iPad, adicione o Arthur à Tela de Início pelo Safari e abra o app instalado para ativar.</p>}
       {!ready && <p className="field-hint">A configuração do servidor ainda está pendente.{diagnostic&&<> {diagnostic.issue}{diagnostic.failures.length>0&&" · "+diagnostic.failures.map(f=>f.area+" ("+f.code+")").join(", ")}</>}</p>}
       {!supported && <p className="field-hint">Este navegador não oferece notificações push neste contexto. Abra o app instalado em um navegador compatível.</p>}
@@ -104,17 +107,31 @@ export default function PushSettings() {
           <span>{label}</span><strong>{value}</strong>
         </div>)}
       </div>
-      <button type="button" className="primary-button" style={{marginTop:12}} disabled={busy||!ready} onClick={testAll}>🔔 Enviar teste a todos os aparelhos</button>
+      <button type="button" className="primary-button" style={{marginTop:12}} disabled={busy||!ready} onClick={()=>void testAll()}>🔔 Enviar teste a todos os aparelhos</button>
       {!enabled && <p className="field-hint">Ative as notificações em cada aparelho que deseja incluir.</p>}
       <small className="field-hint">O destaque em negrito aparece nesta prévia. O celular controla a fonte da notificação.</small>
     </div>
     <div className="settings-card">
+      <h4>🧾 Notificações de boletos</h4>
+      <p className="field-hint">Ativas por padrão de segunda a sexta, às 08h e 14h de Brasília. Só entram títulos em aberto.</p>
+      <div style={{display:"grid",gap:12}}>
+       <label><input type="checkbox" checked={prefs.boletoEnabled} onChange={e=>change("boletoEnabled",e.target.checked)}/> Ativar avisos de boletos</label>
+       <div><strong>Dias da semana</strong><div style={{display:"flex",gap:10,flexWrap:"wrap"}}>{weekdays.map((d,i)=><label key={d}><input type="checkbox" checked={prefs.boletoDays.includes(i)} onChange={()=>toggle("boletoDays",i)}/> {d}</label>)}</div></div>
+       <div><strong>Horários de envio</strong><div style={{display:"flex",gap:10,flexWrap:"wrap"}}>{Array.from({length:24},(_,i)=><label key={i}><input type="checkbox" checked={prefs.boletoHours.includes(i)} onChange={()=>toggle("boletoHours",i)}/> {String(i).padStart(2,"0")}h</label>)}</div><small>O agendamento pode ocorrer dentro da hora selecionada.</small></div>
+       <div><strong>Antecedência</strong><div style={{display:"flex",gap:10,flexWrap:"wrap"}}>{[1,2,3,5,7,10,15,30].map(n=><label key={n}><input type="checkbox" checked={prefs.boletoLead.includes(n)} onChange={()=>toggle("boletoLead",n)}/> {n} dias</label>)}</div><small>Inclui títulos até o maior prazo selecionado.</small></div>
+       <label><input type="checkbox" checked={prefs.boletoOverdue} onChange={e=>change("boletoOverdue",e.target.checked)}/> Incluir atrasados 🔴</label>
+       <label><input type="checkbox" checked={prefs.boletoToday} onChange={e=>change("boletoToday",e.target.checked)}/> Incluir vencimento de hoje 🟡</label>
+       <label><input type="checkbox" checked={prefs.boletoDetails} onChange={e=>change("boletoDetails",e.target.checked)}/> Mostrar nomes e valores na notificação</label>
+      </div>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:12}}>
+       <button className="primary-button" disabled={busy||!enabled} onClick={()=>void action("save")}>Salvar configuração de boletos</button>
+       <button disabled={busy||!ready} onClick={()=>void testAll("boleto")}>🔔 Testar notificação de boleto</button>
+      </div>
+      <p><a href="/agente?conversa=" onClick={e=>{e.preventDefault();window.location.href="/agente?pasta=boletos";}}>Abrir pasta Boleto</a></p>
+    </div>
+    <div className="settings-card">
       <h4>Tipos de alerta</h4>
       <div style={{display:"grid",gap:14}}>
-        <label><input type="checkbox" checked={prefs.due} onChange={e=>change("due",e.target.checked)}/> Contas vencidas e próximas do vencimento</label>
-        <label>Antecedência <select value={prefs.leadDays} onChange={e=>change("leadDays",Number(e.target.value))}>
-          {[0,1,2,3,7].map(n=><option key={n} value={n}>{n===0?"No dia":n+" dia(s) antes"}</option>)}
-        </select></label>
         <label><input type="checkbox" checked={prefs.daily} onChange={e=>change("daily",e.target.checked)}/> Resumo financeiro diário</label>
         <label><input type="checkbox" checked={prefs.lowBalance} onChange={e=>change("lowBalance",e.target.checked)}/> Avisar sobre saldo baixo</label>
         {prefs.lowBalance && <label>Limite por conta (R$) <input type="number" min="0" step="0.01" value={prefs.threshold} onChange={e=>change("threshold",e.target.value)}/></label>}
