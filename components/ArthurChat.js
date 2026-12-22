@@ -997,8 +997,9 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               const index=Math.max(0,messages.length-visibleCount)+localIndex;
               const artworkFailure = artMode && message.role === "assistant" && index > 0 && isArtworkProviderError(message.content);
               const artworkResult = artMode && message.role === "assistant" && index > 0 && !artworkFailure;
-              return <div id={message.id!=null?"mensagem-"+message.id:message.role === "assistant" && message.requestId ? "response-" + message.requestId : undefined} key={`${conversationId}-${index}`} className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
+              return <div id={message.id!=null?"mensagem-"+message.id:message.role === "assistant" && message.requestId ? "response-" + message.requestId : undefined} key={`${conversationId}-${index}`} className={`message-entry ${message.role==="user"?"user-entry":"assistant-entry"}`}>
                 <MessageTime value={message.timestamp} />
+                <div className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
                 {message.role === "assistant" && <ResponseThinking meta={{...(responseMeta[message.requestId] || {}),...(message.seconds!=null?{seconds:message.seconds}:{})}} />}
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
@@ -1008,6 +1009,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
                 {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && <PropostasArthur requestId={message.requestId} />}
                 {message.role === "assistant" && message.pdf && <PdfReportAttachment file={message.pdf} />}
                 {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
+              </div>
               </div>;
             })}
             {(busy || switching) && <div className={`working ${progressOpen ? "expanded" : ""}`} aria-live="polite">
@@ -1088,8 +1090,10 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         .history-warning{padding:10px 14px;background:#332b1b;color:#edd58e;border-bottom:1px solid #514429;font-size:12px}
         .older-messages{align-self:center;border:1px solid #8885;border-radius:20px;background:transparent;color:inherit;padding:7px 12px;cursor:pointer;font:inherit;font-size:12px}
         .message-list{flex:1;overflow-y:auto;padding:clamp(18px,3vw,34px);display:flex;flex-direction:column;gap:18px;scrollbar-color:#383a42 transparent;scrollbar-width:thin}
-        .message-time{font-size:11px;line-height:1.4;color:#7892ae;margin-bottom:5px;font-weight:400;letter-spacing:.01em}
-        :global(html[data-theme="light"]) .message-time{color:#526b89}
+        .message-entry{display:flex;flex-direction:column;gap:3px;min-width:0;align-items:flex-start}
+        .assistant-entry{align-self:center;width:min(820px,100%)}
+        .user-entry{align-self:flex-end;width:fit-content;max-width:min(720px,82%)}
+        .message-entry .bubble{max-width:100%}
         .thinking-clock{font-variant-numeric:tabular-nums}
         .bubble{max-width:min(820px,88%);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.72;padding:9px 0;border:0;font-size:14px;color:#e4e4e8}
         .assistant-bubble{align-self:center;width:min(820px,100%);min-width:0;background:transparent;white-space:normal}
@@ -1202,12 +1206,15 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           .empty-actions button{min-height:40px;padding:0 14px;border:1px solid #34363e;border-radius:999px;background:#191a20;color:#e6e6ea;font-size:12px}
           .message-list{min-height:0;padding:18px 14px;gap:16px;overscroll-behavior:contain}
           .bubble{font-size:15px;line-height:1.7}
+          .user-entry{max-width:90%}
           .user-bubble{max-width:90%;padding:10px 14px}
           .footer-note{font-size:9px;line-height:1.3}
           .mobile-chat-bar .mobile-new-chat{width:32px;padding:0;font-size:19px}
           .message-list{min-height:0;padding:12px 11px;gap:12px;overscroll-behavior:contain}
           .bubble{width:100%;max-width:100%;font-size:13.5px;line-height:1.62;padding:5px 0}
           .assistant-bubble{width:100%;max-width:100%;align-self:stretch}
+          .user-entry{max-width:91%}
+          .assistant-entry{align-self:stretch;width:100%}
           .user-bubble{width:auto;max-width:91%;align-self:flex-end;padding:9px 12px;border-radius:16px}
           .working{width:100%;font-size:11.5px;padding:8px 2px;gap:9px}
           .working-topline strong{font-size:11px}
