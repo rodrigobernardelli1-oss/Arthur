@@ -339,18 +339,6 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setResponseMeta((old) => ({ ...old, [requestId]: { ...old[requestId], ...patch, conversationId: conversation, updatedAt: Date.now() } }));
     return saveResponseMeta(uid, requestId, conversation, patch);
   }
-  const searchJumpDone=useRef(false);
-  useEffect(()=>{
-    if(searchJumpDone.current||!conversationId||!messages.length)return;
-    const params=new URLSearchParams(window.location.search);
-    const target=params.get("mensagem"), requested=params.get("conversa");
-    if(!target||requested!==conversationId)return;
-    const index=messages.findIndex(m=>String(m.id)===target);
-    if(index<0)return;
-    if(index<messages.length-visibleCount){setVisibleCount(messages.length-index);return;}
-    const el=document.getElementById("mensagem-"+target);
-    if(el){el.scrollIntoView({block:"center",behavior:"smooth"});searchJumpDone.current=true;}
-  },[conversationId,messages,visibleCount]);
   useEffect(() => {
     if (!jumpRequest) return;
     const element = document.getElementById("response-" + jumpRequest) || document.getElementById("mensagem-" + (messages.find(m=>m.requestId===jumpRequest)?.id||""));
@@ -400,6 +388,18 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [error, setError] = useState("");
   const [historyWarning, setHistoryWarning] = useState("");
   const [conversationId, setConversationId] = useState("");
+  const searchJumpDone=useRef(false);
+  useEffect(()=>{
+    if(searchJumpDone.current||!conversationId||!messages.length)return;
+    const params=new URLSearchParams(window.location.search);
+    const target=params.get("mensagem"), requested=params.get("conversa");
+    if(!target||requested!==conversationId)return;
+    const index=messages.findIndex(m=>String(m.id)===target);
+    if(index<0)return;
+    if(index<messages.length-visibleCount){setVisibleCount(messages.length-index);return;}
+    const el=document.getElementById("mensagem-"+target);
+    if(el){el.scrollIntoView({block:"center",behavior:"smooth"});searchJumpDone.current=true;}
+  },[conversationId,messages,visibleCount]);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   useEffect(() => {
     const refresh = () => setPendingSyncCount(conversationId ? Number(window.localStorage.getItem("arthur-sync-pending:" + conversationId) || 0) : 0);
