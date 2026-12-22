@@ -35,6 +35,13 @@ async function run(ctx,id) {
   };
   const timer=setInterval(()=>void check(),2000);
   try {
+    if(job.payload.outputMode==="image" && job.payload.messageStoragePath) {
+      const path=String(job.payload.messageStoragePath);
+      if(!path.startsWith(user+"/") || path.includes("..") || path.includes("\\")) throw new Error("Texto indisponível.");
+      const {data:stored,error:readError}=await db.storage.from("arthur-anexos").download(path);
+      if(readError || !stored) throw new Error("Não consegui recuperar o texto completo.");
+      job.payload.message=await stored.text();
+    }
     if(job.payload.outputMode==="image"){
       const imageResponse=await generateImage(new Request("http://localhost/api/gerar-imagem",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({prompt:job.payload.message}),signal:controller.signal}));
       const image=await imageResponse.json();
@@ -94,7 +101,7 @@ export async function POST(request) {
     if(data?.status==="queued")waitUntil(run(ctx,id));
     return reply(200,{ok:true});
   }
-  if(!payload || !uuid.test(payload.conversationId||"") || typeof payload.message!=="string" || !payload.message.trim() || payload.message.length>5000 || (payload.attachments?.length||0)>10) return reply(400,{error:"Solicitação inválida."});
+  if(!payload || !uuid.test(payload.conversationId||"") || typeof payload.message!=="string" || !payload.message.trim() || (payload.attachments?.length||0)>10) return reply(400,{error:"Solicitação inválida."});
   const {data:chat}=await ctx.db.from("arthur_conversas").select("id").eq("id",payload.conversationId).eq("usuario_id",ctx.user).maybeSingle();
   if(!chat)return reply(404,{error:"Conversa não encontrada."});
   const {error}=await ctx.db.from("arthur_chat_jobs").insert({id,usuario_id:ctx.user,conversa_id:payload.conversationId,payload:{...payload,requestId:id}});
