@@ -1,3 +1,4 @@
+import { explicitActionRequest } from "../../../lib/shared-action-intent.js";
 import {productionListing} from "../../../lib/production-report.js";
 import {REPORT_STANDARD,approvedPattern} from "../../../lib/report-standards.js";
 import { paymentDateRequest, paymentDateEvidence, hasPaymentEvidence, hasCategoricalNoPayments } from "../../../lib/payment-date-evidence.js";
@@ -251,6 +252,7 @@ async function querySource(supabase, args, onProgress = () => {}, userId = null)
   const wantedLimit = Math.max(1, Math.min(Number(args.limit) || cfg.defaultLimit || 100, cfg.maxLimit || 1000));
   const operation = args.operation || "list";
   const term = typeof args.query === "string" ? args.query.trim().slice(0, 120) : "";
+  const searchTerms = [...new Set([term,...(Array.isArray(args.queries)?args.queries:[])].filter(v=>typeof v==="string" && v.trim()).map(v=>escapeFilter(v.trim().slice(0,120))))];
   function buildQuery() {
     let q = supabase.from(cfg.table).select(cfg.columns.join(","), { count: "exact" });
     if (snapshotDate) q = q.eq(cfg.snapshotColumn, snapshotDate);
@@ -263,9 +265,8 @@ async function querySource(supabase, args, onProgress = () => {}, userId = null)
       if (/^\d{4}-\d{2}-\d{2}$/.test(args.date_from || "")) q = q.gte(dateColumn, args.date_from);
       if (/^\d{4}-\d{2}-\d{2}$/.test(args.date_to || "")) q = q.lte(dateColumn, args.date_to);
     }
-    if (term && cfg.search.length) {
-      const safe = escapeFilter(term);
-      q = q.or(cfg.search.map(column => `${column}.ilike.%${safe}%`).join(","));
+    if (searchTerms.length && cfg.search.length) {
+      q = q.or(searchTerms.flatMap(safe=>cfg.search.map(column => `${column}.ilike.%${safe}%`)).join(","));
     }
     if (args.recent && cfg.dateColumn) q = q.order(cfg.dateColumn, { ascending: false, nullsFirst: false });
     return q.order(cfg.columns[0], { ascending: true });
@@ -554,7 +555,7 @@ async function handleAgent(request, internalProgress = () => {}) {
     }
     writeDeclarations.push({
       type: "function", name: "propor_acao",
-      description: "Prepara uma proposta para confirmação pelo usuário. Nunca executa a alteração. Para pagamento, procure primeiro o lançamento financeiro atual e informe seu ID. Para outros setores, use registro operacional vinculado à referência.",
+      description: "Registra a alteração solicitada explicitamente ou prepara proposta se a intenção for incerta. Para pagamento, procure primeiro o lançamento financeiro atual e informe seu ID. Para outros setores, use registro operacional vinculado à referência.",
       parameters: {
         type: "object", additionalProperties: false, required: ["acao"],
         properties: {
@@ -598,13 +599,22 @@ async function handleAgent(request, internalProgress = () => {}) {
     const operational = [];
     const sectors = { financeiro:"financeiro", producao:"producao", logistica:"logistica", compras:"compras", comercial:"comercial", auditoria:"auditoria", arte:"arte" };
     const sector = profile.domains.length === 1 ? sectors[profile.domains[0]] : null;
+    // Referências específicas são procuradas em todos os módulos acessíveis.
+    const sharedSources = ["financeiro_lancamentos","contas_pagar","contas_receber","ordens_producao","compras_cordoes","conferencias_arte","registros_operacionais","retiradas"];
+    const crossTerms = lookupTerms.filter(t=>t.length>=4).slice(0,3);
+    const crossPromise = crossTerms.length && !attachments.length
+      ? Promise.all(sharedSources.filter(source=>!sourceNames.includes(source)).map(async source=>{
+          try { return await querySource(supabase,{source,queries:crossTerms,limit:100,recent:true},onProgress,authData.user.id); }
+          catch { return {error:true,source:SOURCES[source].label}; }
+        }))
+      : Promise.resolve([]);
     const operationalPromise = (async () => {
       if (profile.comprehensive && !attachments.length) {
         onProgress("Cruzando os registros dos setores…");
         return Promise.all(sourceNames.map(async source => {
           try {
             const args = { source, limit:1000, recent:true, ...(lookupTerms[0] ? {query:lookupTerms[0]} : {}),
-              ...(source === "registros_operacionais" && sector ? {sector} : {}) };
+              ...(source === "registros_operacionais" && sector && !lookupTerms.length ? {sector} : {}) };
             const first = await querySource(supabase,args,onProgress,authData.user.id);
             if (first.error || !first.truncated) return first;
             const rows = [...first.rows];
@@ -631,8 +641,8 @@ async function handleAgent(request, internalProgress = () => {}) {
     const paymentPromise = paymentDate && !attachments.length
       ? paymentDateEvidence(supabase, authData.user.id, paymentDate)
       : Promise.resolve(null);
-    const [[memoryResult, guideResult, knowledge, conversation], sourceResults, reports, paymentAudit, standardsResult] =
-      await Promise.all([contextPromise, operationalPromise, reportsPromise, paymentPromise, standardPromise]);
+    const [[memoryResult, guideResult, knowledge, conversation], sourceResults, reports, paymentAudit, standardsResult, crossResults] =
+      await Promise.all([contextPromise, operationalPromise, reportsPromise, paymentPromise, standardPromise, crossPromise]);
     const approvedStandards=(standardsResult.data||[]).map(r=>r.chave+" · "+r.atualizado_em+"\n"+r.conteudo).join("\n\n");
     const approved=approvedPattern(message,Array.isArray(body.history)?body.history:[],folder);
     let patternSaved=false;
@@ -654,7 +664,7 @@ async function handleAgent(request, internalProgress = () => {}) {
       (knowledge.capped || conversation.capped ? "A busca atingiu o limite de candidatos. " : "") +
       (knowledge.selected < knowledge.matched ? "A seleção não contém todos os candidatos. " : "");
     const priorNotes = conversation.excerpts;
-    operational.push(...sourceResults);
+    operational.push(...sourceResults,...crossResults);
     const grouped = new Map();
     for (const result of operational) {
       if (result.error) { grouped.set("error:"+(result.source||grouped.size),result); continue; }
@@ -686,8 +696,10 @@ Em todos os módulos, organize respostas com parágrafos curtos separados por li
 Para pedidos abrangentes, construa a resposta a partir das linhas disponíveis e dos documentos relacionados. Organize por assunto e período. Inclua registros individuais, identificadores comerciais, datas, valores, status, totais e divergências pertinentes. Compare as correções mais recentes com a posição anterior, preservando datas-base e separando previsto, realizado e pago. Não trate registros de fontes diferentes como títulos adicionais sem verificar duplicidade. Se houver lacunas ou cobertura incompleta, identifique o que falta e entregue tudo que foi confirmado. Não resuma uma lista solicitada como completa em poucos exemplos. Em produção, relacione OS, cliente, quantidade, etapa e previsão. Em logística, relacione origem, destino, volumes, medidas, peso, custo e situação quando disponíveis. Em finanças, relacione título, favorecido, vencimento, valor, baixa e saldo quando disponíveis. Não invente campos. Compare cada previsão com a data de hoje em São Paulo. Uma previsão futura não está vencida. Data passada por si só não comprova atraso nem situação operacional atual. Nunca apresente a data de hoje como data-base da fonte sem evidência. Identifique a data-base original e correções posteriores. Para perguntas sobre um nome, leia também as linhas próximas no documento e as mensagens anteriores para explicar a que cada valor se refere. Use cálculos verificáveis e ferramentas de soma quando necessário. Se houver uma fonte relevante, investigue antes de concluir que não há informação.
 ## Organização das respostas
 Use títulos curtos em negrito, parágrafos separados e tabelas Markdown para listas financeiras com vários títulos. Em listas de ateliês, use uma linha por ateliê e colunas de valor, baixas informadas, saldo e situação quando houver evidência. Mostre pagamentos parciais com data e valor, preserve o valor original e calcule o saldo em centavos. Uma baixa anterior à data da posição só reduz o título se houver vínculo explícito e se ainda não estiver incluída no valor apresentado. Confira as somas das colunas e evite reaplicar baixas. Diferencie títulos distintos do mesmo favorecido e consolide apenas duplicatas identificadas. Não repita o mesmo título em uma tabela e novamente em uma lista. Apresente o total com o escopo e a data da posição. Para cada título, confronte a posição inicial com as correções explícitas posteriores e use a mais recente aplicável. Evite a frase genérica “Esses dados são históricos quando não há confirmação mais recente”. Quando a situação atual não puder ser confirmada, informe a data da posição e a pendência específica junto ao título afetado. Não atribua data atual a um registro antigo nem omita uma divergência relevante.
+## Memória compartilhada
+Cada conversa mantém seu próprio histórico. Busque referências específicas nos outros módulos e nas conversas do mesmo usuário. Cruze registros e correções por referência, data e origem. Preserve o padrão aprovado de cada módulo. Nunca trate uma ausência na pasta ativa como ausência em toda a base.
 ## Ações nos módulos
-Quando o usuário comunicar um fato operacional novo (pagamento, recebimento, frete, mudança de OS, compra, veículo, auditoria ou conferência), consulte primeiro os registros existentes, inclusive registros_operacionais. Se for apenas discussão, hipótese ou pergunta, continue a conversa sem propor gravação. Se houver intenção explícita de lançar ou alterar, ou um fato concreto potencialmente registrável, reúna os dados e use propor_acao para apresentar uma confirmação na interface. Para fatos informados casualmente, pergunte se deseja integrar; a proposta é apenas uma pergunta com botões e não grava até a confirmação. Se o usuário disser não, siga a conversa. Não repita a pergunta para a mesma ação recusada.
+Quando o usuário comunicar um fato operacional novo (pagamento, recebimento, frete, mudança de OS, compra, veículo, auditoria ou conferência), consulte primeiro os registros existentes, inclusive registros_operacionais. Se for apenas discussão, hipótese ou pergunta, continue a conversa sem propor gravação. Se houver pedido explícito de lançar ou alterar, reúna os dados e use propor_acao para executar a gravação. Só informe que foi salvo após retorno confirmado do banco. Para fatos comunicados casualmente, pergunte se deseja integrar. Para fatos informados casualmente, pergunte se deseja integrar; a proposta é apenas uma pergunta com botões e não grava até a confirmação. Se o usuário disser não, siga a conversa. Não repita a pergunta para a mesma ação recusada.
 Para “paguei JB Facas”, pesquise financeiro_lancamentos e contas_pagar por fornecedor e referências, inclusive variações. Se houver um único título atual compatível, proponha baixar_financeiro com ID, valor, data e banco. Se houver vários, título apenas histórico, baixa parcial ou dados críticos ausentes, pergunte antes e não invente um lançamento. Se já estiver pago, informe sem duplicar. Para novos títulos, proponha criar_financeiro com tipo, descrição, valor, favorecido e datas conhecidas. Nunca execute pagamento bancário. Não diga salvo antes da confirmação do banco.
 Para produção, logística, compras, comercial, auditoria e arte, registre fatos em registros operacionais com setor, referência, descrição, data e status conhecidos. Para atualizar um registro operacional, consulte seu ID e use atualizar_setor preservando os campos relevantes. Essas alterações não reescrevem fotografias históricas. Não declare uma arte aprovada sem parecer e autorização.
 ${SYSTEM}\n${REPORT_STANDARD}\nPadrões aprovados salvos, aplicáveis somente à organização e rotina do módulo:\n${approvedStandards || "Nenhum padrão adicional salvo."}\n${approved ? (patternSaved?"A aprovação foi salva.":"Não foi possível salvar a aprovação; informe essa pendência.") : ""}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em São Paulo: ${todaySaoPaulo()}. Converta hoje/amanhã/esta semana para datas ISO antes de consultar.\n\nAuditoria específica de vencimentos (dados para conferência, referências textuais podem incluir pagamentos, hipóteses ou outras datas):
@@ -786,17 +798,45 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
     }
 
     // Operações simples continuam disponíveis mesmo quando os modelos estão indisponíveis.
-    // Toda alteração passa pelo RPC de confirmação já usado pelos módulos.
-    async function prepareDirectAction(action, data, explanation) {
+    // O RPC valida permissões, duplicidade, versão e gravação em transação.
+    async function stageAction(action, data, autoExecute) {
       const id = stableUuid(authData.user.id + ":" + requestId + ":" + JSON.stringify([action,data]));
       const summary = [action,data.setor,data.descricao,data.referencia,data.valor,data.data,data.banco].filter(Boolean).join(" · ");
       const {error} = await supabase.from("arthur_acoes_pendentes").insert({
         id,usuario_id:authData.user.id,request_id:requestId,acao:action,dados:data,resumo:summary
       });
-      const answer = error && error.code !== "23505"
-        ? "Não consegui preparar a alteração no banco. Confira a migração de ações no Supabase. Nenhum lançamento foi alterado."
-        : explanation + "\n\nConfira os dados na confirmação abaixo. O módulo será atualizado somente depois de confirmar.";
-      const historySaved = await saveTurn(answer);
+      if (error && error.code !== "23505") return {error:"Não consegui preparar o registro. Nenhuma alteração foi confirmada."};
+      if (!autoExecute) return {proposta_pendente:true,id,resumo:summary};
+      const {data:decision,error:decisionError}=await supabase.rpc("arthur_decidir_acao",{p_id:id,p_confirmar:true});
+      if (decisionError || decision?.status!=="confirmada")
+        return {error:decisionError?.message || "Não foi possível confirmar a gravação.",id};
+      if (data.baixa_documentada) {
+        const payment=data.baixa_documentada;
+        const {data:row,error:readError}=await supabase.from("financeiro_lancamentos")
+          .select("id,descricao,valor,status,atualizado_em").eq("id",decision.resultado?.id).single();
+        if (readError || !row) return {error:"O título foi criado. Não consegui conferir a baixa.",id,parcial:true};
+        if (row.status==="pago") return {saved:true,id,resultado:decision.resultado};
+        const childId=stableUuid(id+":baixa");
+        const child={registro_id:String(row.id),descricao:row.descricao,valor:Number(row.valor),
+          data:payment.data,banco:payment.banco,versao:row.atualizado_em,origem_proposta:id};
+        const {error:insertError}=await supabase.from("arthur_acoes_pendentes").insert({
+          id:childId,usuario_id:authData.user.id,request_id:requestId,acao:"baixar_financeiro",
+          dados:child,resumo:"Baixa documentada · "+row.descricao
+        });
+        if (insertError && insertError.code!=="23505") return {error:"O título foi criado. A baixa ficou pendente.",id,parcial:true};
+        const {data:paid,error:payError}=await supabase.rpc("arthur_decidir_acao",{p_id:childId,p_confirmar:true});
+        if (payError || paid?.status!=="confirmada") return {error:"O título foi criado. A baixa ficou pendente: "+(payError?.message||""),id,parcial:true};
+      }
+      return {saved:true,id,resumo:summary,resultado:decision.resultado};
+    }
+    async function prepareDirectAction(action, data, explanation) {
+      const outcome=await stageAction(action,data,explicitActionRequest(message) || affirmative);
+      const answer=outcome.saved
+        ? "✅ Registrado no módulo. "+[data.descricao,data.valor ? Number(data.valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"}) : ""].filter(Boolean).join(" · ")
+        : outcome.proposta_pendente
+          ? explanation+"\n\nConfira a proposta abaixo para confirmar o registro."
+          : "Não consegui concluir a gravação. "+outcome.error;
+      const historySaved=await saveTurn(answer);
       return json(200,{answer,historySaved});
     }
     const normalizeAction = v => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
@@ -1444,11 +1484,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
           }
           if (issue) toolResult = { error: issue };
           else {
-            const id = stableUuid(authData.user.id + ":" + requestId + ":" + JSON.stringify([args.acao,d]));
-            const summary = [args.acao,d.setor,d.descricao,d.referencia,d.valor,d.data,d.banco].filter(Boolean).join(" · ");
-            const { error } = await supabase.from("arthur_acoes_pendentes").insert({id,usuario_id:authData.user.id,request_id:requestId,acao:args.acao,dados:d,resumo:summary});
-            if (error && error.code !== "23505") toolResult = { error: "Não consegui preparar a confirmação. Verifique a migração de ações no Supabase." };
-            else toolResult = { proposta_pendente: true, id, resumo:summary, message: "Aguardando confirmação na interface. Ainda não foi gravado no módulo." };
+            toolResult = await stageAction(args.acao,d,explicitActionRequest(message) || affirmative);
           }
         } else {
           toolResult = { error: "Ferramenta não disponível." };
