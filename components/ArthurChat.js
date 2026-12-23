@@ -15,7 +15,8 @@ import {elapsedSeconds} from "../lib/chat-tempos";
 import { preLink } from "../lib/pre-lancamentos";
 import { useChatOrganization, ChatActions, ChatPinMark, ChatOrganizationStyles } from "./ChatOrganization";
 import { forgetLocalConversation } from "../lib/chat-organization";
-import { PropostasArthur, RegistrosSetor } from "./AcoesArthur";
+import { AcaoContextual, RegistrosSetor } from "./AcoesArthur";
+import ChatFind from "./ChatFind";
 import AttachmentPreviews from "./AttachmentPreviews";
 import ChatCreateMenu from "./ChatCreateMenu";
 import { unzipSync } from "fflate";
@@ -329,6 +330,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const sidebarCollapsed=useDesktopSidebarCollapsed();
   const [messages, setMessages] = useState([]);
   const [visibleCount,setVisibleCount]=useState(60);
+  const [findOpen,setFindOpen]=useState(false);
+  useEffect(()=>{if(findOpen)setVisibleCount(Math.max(60,messages.length));},[findOpen,messages.length]);
   const previousScroll=useRef(null);
   const [responseMeta, setResponseMeta] = useState({});
   const [responseUserId, setResponseUserId] = useState("");
@@ -654,7 +657,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
 
   async function openConversation(id) {
-    if (id === conversationId || busy || switching) return;
+    if (id === conversationId) {
+      if(selectedFolder===BUSCA_PASTA) setSelectedFolder(conversations.find(item=>item.id===id)?.pasta || FOLDERS[0]);
+      setMobileSidebarOpen(false); return true;
+    }
+    if (busy || switching) return false;
+    setFindOpen(false);
     setSwitching(true); setError(""); setHistoryWarning("");
     try {
       await loadConversationMessages(id);
@@ -662,7 +670,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       setMobileSidebarOpen(false); setMobileModulePickerOpen(false);
       setSelectedFolder(conversations.find((item) => item.id === id)?.pasta || (lockFolder ? initialFolder : FOLDERS[0]));
       releasePreviews(); setText(""); setFiles([]); if (fileRef.current) fileRef.current.value = "";
-    } catch (e) { setError(`Não consegui abrir esse chat: ${e.message}`); }
+      return true;
+    } catch (e) { setError(`Não consegui abrir esse chat: ${e.message}`); return false; }
     finally { setSwitching(false); }
   }
 
@@ -957,7 +966,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           {item.fixado_em && <ChatPinMark />}{item.titulo||"Nova conversa"}
         </button>
         <ChatActions chat={item} org={org} disabled={busy||switching||!orgReady}
-          onRename={chat=>{setEditingId(chat.id);setEditingTitle(chat.titulo||"");}} />
+          onRename={chat=>{setEditingId(chat.id);setEditingTitle(chat.titulo||"");}}
+          onSearch={async chat=>{if(await openConversation(chat.id)) setFindOpen(true);}} />
       </>}
     </div>;
   }
@@ -1053,6 +1063,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               {String(messages.find((m) => m.requestId === id)?.content || "Resposta fixada").replace(/[*#]/g, "").slice(0, 65)}
             </button>)}
           </div>}
+          {findOpen && selectedFolder!==BUSCA_PASTA && <ChatFind containerRef={scrollRef} revision={messages} renderCount={visibleCount} onClose={()=>setFindOpen(false)}/>}
           <div ref={scrollRef} aria-live="polite" className="message-list">
             {!artMode && !messages.length && <div className="mobile-empty-state"><div className="empty-mark">A</div><strong>Arthur 3.0</strong><span>Escolha por onde quer começar</span><div className="empty-actions"><button type="button" onClick={() => setMobileModulePickerOpen(true)}>Escolher módulo</button><button type="button" onClick={() => createConversation()}>＋ Novo chat</button></div></div>}
             {messages.length>visibleCount&&<button type="button" className="older-messages" onClick={showOlder}>Carregar mensagens anteriores · {messages.length-visibleCount}</button>}
@@ -1066,10 +1077,10 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
                 {message.role === "assistant" && <ResponseThinking meta={{...(responseMeta[message.requestId] || {}),...(message.seconds!=null?{seconds:message.seconds}:{})}} />}
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
-                <div>{message.role==="assistant" && message.content.startsWith("**Backup · Backup diário")
+                <div className="chat-find-content">{message.role==="assistant" && message.content.startsWith("**Backup · Backup diário")
                   ? <BackupMessage content={message.content}/>
                   : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (()=>{const parsed=parseSlash(message.content);return parsed.command?<><CommandBadge name={parsed.command}/> {parsed.request}</>:(artworkFailure ? artworkDisplayContent(message.content) : message.content);})()}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
-                {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && !message.requestId.startsWith("boleto:") && <PropostasArthur requestId={message.requestId} />}
+                {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && !message.requestId.startsWith("boleto:") && <AcaoContextual requestId={message.requestId} />}
                 {message.role === "assistant" && message.pdf && <PdfReportAttachment file={message.pdf} />}
                 {message.role==="assistant" && parseSlash(messages.slice(0,index).reverse().find(m=>m.role==="user")?.content||"").command==="varredura" && <ScanDownload id={message.requestId} query={messages.slice(0,index).reverse().find(m=>m.role==="user")?.content||""} />}
                 {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
