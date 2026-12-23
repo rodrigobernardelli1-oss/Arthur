@@ -30,3 +30,12 @@ test("pagamentos calculam atraso e aberto fica separado",()=>{
  assert.match(out,/3 dia\(s\) de atraso/);assert.match(out,/Pago em dia/);
  assert.match(out,/Contas em aberto/);assert.match(out,/120,00/);assert.match(out,/50,00/);
 });
+test("não transforma trechos soltos, anexos e totais históricos em pagamentos",()=>{
+ const r={query:{from:"2026-10-01",to:"2026-10-31"},rows:[],complete:true,coverage:[],
+ mentions:[{text:"Total pago R$ 4.445,00",date:"2026-10-23",title:"Backup diário"},
+ {text:"Saldo devedor R$ 6.679,64",date:"2026-10-23",title:"Backup diário"}],
+ pendingDocuments:[{name:"IMG_2136.jpeg",reported:"2026-12-21"}]};
+ const out=renderClosingReport(r,[{complete:true,rows:[]}],true);
+ assert.doesNotMatch(out,/IMG_2136|4\.445|6\.679|R\$\s*0,00|\| Vencimento/);
+ assert.match(out,/não confirma ausência de pagamentos/);
+});
