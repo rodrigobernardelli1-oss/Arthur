@@ -106,4 +106,12 @@ end;
 $$;
 revoke all on function public.arthur_confirmar_pagamento(uuid) from public;
 grant execute on function public.arthur_confirmar_pagamento(uuid) to authenticated;
+-- Consolida também as baixas já existentes, sem alterar os títulos.
+insert into public.arthur_memorias(categoria,chave,conteudo,fonte,ativo)
+select 'pagamento_confirmado','financeiro:pagamento:'||f.id,public.arthur_texto_pagamento(f),
+ 'financeiro_lancamentos #'||f.id,true
+from public.financeiro_lancamentos f
+where f.status in ('pago','recebido') and f.tipo in ('conta_pagar','conta_receber','salario','retirada','entrada_caixa','saida_caixa')
+on conflict (categoria,chave) do update set conteudo=excluded.conteudo,fonte=excluded.fonte,ativo=true,atualizado_em=now()
+where arthur_memorias.conteudo is distinct from excluded.conteudo or not arthur_memorias.ativo;
 commit;
