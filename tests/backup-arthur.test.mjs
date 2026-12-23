@@ -34,7 +34,7 @@ test("ZIP inclui as duas mensagens, PDF e manifesto",async()=>{
   return q;
  }};
  try{
-  const result=await createBackup(db,"user1","2026-12-22","chats");
+  const result=await createBackup(db,"user1","2026-12-22","chats",false,db);
   assert.equal(result.completo,true);
   const body=[...saved.entries()].find(([k])=>k.endsWith(".zip"))[1];
   const files=unzipSync(new Uint8Array(body));
