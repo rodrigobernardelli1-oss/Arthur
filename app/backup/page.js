@@ -3,6 +3,7 @@ import {useEffect,useState} from "react";
 import Shell from "../../components/Shell";
 import {supabase} from "../../lib/supabase";
 import styles from "./backup.module.css";
+import BackupSearchPanel from "../../components/BackupSearchPanel";
 const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const dateLabel=s=>s?s.split("-").reverse().join("/"):"";
 const stamp=s=>s?new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",dateStyle:"short",timeStyle:"short"}).format(new Date(s)):"";
@@ -60,6 +61,7 @@ export default function BackupPage(){
     {!setup.agendado&&<p>ID da conta <code>{setup.conta}</code></p>}
     {!setup.agendado&&<button type="button" onClick={()=>navigator.clipboard?.writeText(setup.conta)}>Copiar ID da conta</button>}
     {!setup.auditoria&&<p>⚠️ Aplique a migração 07_arthur_backup.sql no Supabase para registrar alterações e exclusões.</p>}</>}</div>
+   <div className={styles.card}><BackupSearchPanel /></div>
    <div className={styles.card}><h3>Backups salvos</h3>
     {!items.length?<p>Nenhum backup encontrado.</p>:items.map(b=><article key={b.id} className={styles.item}>
      <div><strong>{b.automatico?"Backup automático geral":"Backup manual"} · {dateLabel(b.data)}</strong>
@@ -71,4 +73,5 @@ export default function BackupPage(){
   </div>
  </Shell>;
 }
+
 

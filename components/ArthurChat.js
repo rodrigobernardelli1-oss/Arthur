@@ -1,3 +1,6 @@
+import ScanDownload from "./ScanDownload";
+import {SlashPicker,CommandBadge} from "./SlashPicker";
+import {COMMANDS,parseSlash} from "../lib/slash-commands";
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -370,6 +373,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [showArchived,setShowArchived]=useState(false);
   const [customFolders, setCustomFolders] = useState([]);
   const [text, setText] = useState("");
+  const [slash,setSlash]=useState("");
+  const [slashIndex,setSlashIndex]=useState(0);
+  const [slashDismissed,setSlashDismissed]=useState(false);
+  const slashMatch=!slash&&!slashDismissed?text.match(/^\/([a-z]*)$/i):null;
+  const slashItems=slashMatch?COMMANDS.filter(c=>c.name.startsWith(slashMatch[1].toLowerCase())):[];
+  function chooseSlash(name){setSlash(name);setText("");setSlashIndex(0);setSlashDismissed(false);if(name==="pdf")setOutputMode("pdf");}
   const [files, setFiles] = useState([]);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const dragDepth = useRef(0);
@@ -779,8 +788,9 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     if (dropPreparing.current) return;
     if (!conversationId) { setHistoryWarning("Abra ou crie um chat antes de enviar."); return; }
     if (listening || transcribing || micStarting) return;
-    const prompt = text.trim() || (upload.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
-    if (!prompt || busy || switching) return;
+    const rawPrompt = text.trim() || (upload.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
+    const prompt=slash?"/"+slash+" "+rawPrompt:rawPrompt;
+    if (!rawPrompt || busy || switching) return;
     const started = performance.now();
     workSteps.current = [];
     const fileNames = upload.map((item) => item.name).join(", ");
@@ -788,7 +798,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setJobStarted(new Date().toISOString());
     setBusy(true); setProgressSteps([]); setProgressOpen(false); reportProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
     const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: (m.fileName ? `${m.content} [arquivo(s) anexado(s): ${m.fileName}]` : m.content).slice(0, 2000) }));
-    setMessages((old) => [...old, userMessage]); setText("");
+    setMessages((old) => [...old, userMessage]); setText("");setSlash("");setSlashDismissed(false);
     setFiles([]); if (fileRef.current) fileRef.current.value = "";
     const requestId = newId();
     let conversationTitle = "";
@@ -836,7 +846,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item));
       }
       const response=await fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
-        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:messageStoragePath?"Texto extenso enviado":prompt,messageStoragePath:messageStoragePath||undefined,history:previous,attachments,outputMode:outputMode || (/\b(?:gerar|gere|crie|criar|faça|fazer|mande|enviar|envie|relatório|relatorio)\b/i.test(prompt) && /\bpdf\b/i.test(prompt) ? "pdf" : "")}})});
+        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:messageStoragePath?"Texto extenso enviado":prompt,messageStoragePath:messageStoragePath||undefined,history:previous,attachments,outputMode:outputMode || (parseSlash(prompt).command==="pdf" || (parseSlash(prompt).command==="varredura" && /\bpdf\b/i.test(prompt))?"pdf":"") || (/\b(?:gerar|gere|crie|criar|faça|fazer|mande|enviar|envie|relatório|relatorio)\b/i.test(prompt) && /\bpdf\b/i.test(prompt) ? "pdf" : "")}})});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||"Não consegui iniciar a consulta.");
       if(editRequest){
@@ -847,7 +857,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     } catch(e) {
       setError(e.message||"Não consegui iniciar a consulta.");
       setMessages(old=>old.filter(m=>m!==userMessage));
-      setText(prompt);setFiles(upload);setJobStarted(null);setBusy(false);
+      setText(prompt);setSlash("");setFiles(upload);setJobStarted(null);setBusy(false);
     }
   }
 
@@ -1038,9 +1048,10 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
                 <div>{message.role==="assistant" && message.content.startsWith("**Backup · Backup diário")
                   ? <BackupMessage content={message.content}/>
-                  : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
+                  : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (()=>{const parsed=parseSlash(message.content);return parsed.command?<><CommandBadge name={parsed.command}/> {parsed.request}</>:(artworkFailure ? artworkDisplayContent(message.content) : message.content);})()}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
                 {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && !message.requestId.startsWith("boleto:") && <PropostasArthur requestId={message.requestId} />}
                 {message.role === "assistant" && message.pdf && <PdfReportAttachment file={message.pdf} />}
+                {message.role==="assistant" && parseSlash(messages.slice(0,index).reverse().find(m=>m.role==="user")?.content||"").command==="varredura" && <ScanDownload query={messages.slice(0,index).reverse().find(m=>m.role==="user")?.content||""} />}
                 {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
               </div>
               </div>;
@@ -1056,6 +1067,9 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           </div>
           <div className={"composer " + (artMode ? "art-composer" : "")}>
             {files.length > 0 && <AttachmentPreviews files={files} onRemove={removeFile} disabled={busy || switching} />}
+            <div style={{position:"relative"}}>
+            {slashMatch&&slashItems.length>0&&<SlashPicker query={slashMatch[1]} index={slashIndex} onChoose={chooseSlash} onHover={setSlashIndex}/>}
+            {slash&&<div style={{marginBottom:6}}><CommandBadge name={slash} onRemove={()=>{setSlash("");setOutputMode("");}}/></div>}
             <div className="voice-input">
             <textarea value={text} onPaste={async (e)=>{
               if(artMode || busy || switching) return;
@@ -1064,10 +1078,17 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               e.preventDefault();
               
               await stageFiles(pasted);
-            }} onChange={(e) => setText(e.target.value)} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} disabled={busy || switching} />
+            }} onKeyDown={e=>{
+              if(slashItems.length){
+                if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();setSlashIndex(i=>(i+(e.key==="ArrowDown"?1:slashItems.length-1))%slashItems.length);return;}
+                if(e.key==="Enter"||e.key==="Tab"){e.preventDefault();chooseSlash(slashItems[slashIndex%slashItems.length].name);return;}
+                if(e.key==="Escape"){setSlashDismissed(true);return;}
+              }
+            }} onChange={(e) => {setText(e.target.value);setSlashIndex(0);setSlashDismissed(false);}} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} disabled={busy || switching} />
               <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
                 {listening ? <span aria-hidden="true">■</span> : <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>}
               </button>
+            </div>
             </div>
             {listening && <div role="status">Gravando… toque no microfone para parar.</div>}
             {transcribing && <div role="status">Transcrevendo áudio…</div>}
@@ -1340,6 +1361,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
     </Shell>
   );
 }
+
 
 
 

@@ -1,4 +1,6 @@
 "use client";
+import {readBackupSearch} from "../lib/backup-search-client";
+import BackupSearchPanel from "./BackupSearchPanel";
 import {useEffect,useState,useRef} from "react";
 import {supabase as db} from "../lib/supabase";
 import {AREAS} from "../lib/pre-lancamentos";
@@ -9,7 +11,7 @@ const fixed=AREAS.map(([,n])=>n).concat(["📥 Pré-lançamento"]);
 const input={width:"100%",padding:"9px 10px",border:"1px solid #7776",borderRadius:8,background:"transparent",color:"inherit",font:"inherit"};
 const btn={padding:"8px 12px",border:"1px solid #7776",borderRadius:8,background:"transparent",color:"inherit",cursor:"pointer"};
 const primary={...btn,background:"#2563eb",color:"#fff",borderColor:"#2563eb"};
-const scopes=[["geral","Varredura geral"],["modulos","Módulos"],["chats","Chats"],["banco","Banco de dados"]];
+const scopes=[["geral","Varredura geral"],["modulos","Módulos"],["chats","Chats"],["banco","Banco de dados"],["backups","Backups"]];
 const stamp=v=>messageStamp(v)?messageStamp(v).day+" · "+messageStamp(v).time:"Data original indisponível";
 const asText=v=>typeof v==="object"?JSON.stringify(v,null,2):String(v??"");
 function excerpt(value,term,n=350){
@@ -45,7 +47,7 @@ export default function BuscarArthur(){
  function reset(){setResults(null);setOffset(0);setError("");setCopy(null);}
  function changeScope(v){setScope(v);setFolder("");setChat("");setSector("");setSource("");reset();}
  async function run(e){
-  e?.preventDefault();if(busy||!uid)return;
+  e?.preventDefault();if(busy||!uid||scope==="backups")return;
   if(time&&!date){setError("Selecione a data para pesquisar por horário.");return;}
   if(!term.trim()&&!date){setError("Informe uma palavra ou uma data.");return;}
   const ctrl=new AbortController();controller.current=ctrl;
@@ -81,7 +83,16 @@ export default function BuscarArthur(){
     await Promise.all(Array.from({length:Math.min(3,sources.length)},worker));
    }
    if(ctrl.signal.aborted)throw new Error("Busca interrompida.");
-   const order=["chats",...FONTES_BUSCA.map(s=>s.id)];
+   if(scope==="geral"){
+    try{
+     const rows=[];
+     const {data}=await db.auth.getSession();
+     const cov=await readBackupSearch({token:data.session?.access_token,term,date,signal:ctrl.signal,onRecord:r=>{if(rows.length<5000)rows.push(r);}});
+     groups.push({id:"backups",name:"Backups",rows,scanned:cov?.examined||0});
+     if(!cov?.complete||cov?.matched>rows.length)issues.push("Busca nos backups parcial. Refine a pesquisa.");
+    }catch(err){if(ctrl.signal.aborted)throw err;issues.push("Backups indisponíveis para consulta.");}
+   }
+   const order=["chats",...FONTES_BUSCA.map(s=>s.id),"backups"];
    groups.sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id));
    setResults({groups,issues,queryDate:date,term});
   }catch(err){setError(ctrl.signal.aborted?"Busca interrompida.":err.message||"Não foi possível pesquisar.");}
@@ -109,6 +120,7 @@ export default function BuscarArthur(){
   <form onSubmit={run} style={{display:"grid",gap:12}}>
    <fieldset disabled={busy} style={{display:"contents"}}>
    {label("Varredura",<select style={input} value={scope} onChange={e=>changeScope(e.target.value)}>{scopes.map(([k,n])=><option key={k} value={k}>{n}</option>)}</select>)}
+   {scope!=="backups"&&<>
    {scope==="chats"&&<>
     {label("Pasta",<select style={input} value={folder} onChange={e=>{setFolder(e.target.value);setChat("");reset();}}><option value="">Todas as pastas</option>{folders.map(f=><option key={f}>{f}</option>)}</select>)}
     {label("Conversa",<select style={input} value={chat} onChange={e=>{setChat(e.target.value);reset();}}><option value="">Todos os chats da seleção</option>{chats.filter(c=>!folder||c.pasta===folder).map(c=><option key={c.id} value={c.id}>{c.titulo} · {c.pasta}{c.arquivado_em?" · arquivado":""}</option>)}</select>)}
@@ -121,8 +133,10 @@ export default function BuscarArthur(){
     {label("Horário (opcional)",<input type="time" style={input} disabled={!date} value={time} onChange={e=>{setTime(e.target.value);reset();}}/>)}
    </div>
    <button style={primary} disabled={busy||!uid}>{busy?"Buscando…":"🔎 Buscar"}</button>
+   </>}
    </fieldset>
   </form>
+  {scope==="backups"&&<BackupSearchPanel />}
   {busy&&<div role="status"><p>Varrendo os registros disponíveis… {Object.values(progress).reduce((a,b)=>a+b,0)} registros examinados.</p><button style={btn} onClick={()=>controller.current?.abort()}>Interromper busca</button></div>}
   {error&&<p role="alert" style={{color:"#ef7777"}}>{error}</p>}
   {results&&<div style={{display:"grid",gap:12}}>
@@ -132,7 +146,7 @@ export default function BuscarArthur(){
    {results.groups.map(g=><section key={g.id} style={{border:"1px solid #7775",borderRadius:10,padding:12}}>
     <strong>{g.name}</strong>
     {!g.rows.length?<p>Nenhum resultado nesta fonte.</p>:g.rows.length<=offset?<p>Sem mais resultados nesta página.</p>:g.rows.slice(offset,offset+50).map((r,i)=><article key={r.id??i} style={{borderTop:"1px solid #7774",padding:"10px 0"}}>
-      {g.id==="chats"?<>
+      {g.id==="backups"?<><strong>{r.secao} · {r.data||r.backup}</strong><FullText value={r.dados} term={results.term}/></>:g.id==="chats"?<>
        <strong>{r.chat?.titulo||"Conversa"}</strong><div style={{opacity:.75,fontSize:12}}>{r.chat?.pasta} · {stamp(r.criado_em)}</div>
        <FullText value={r.conteudo} term={results.term}/>
        <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
@@ -157,3 +171,4 @@ export default function BuscarArthur(){
   </form>}
  </div>;
 }
+
