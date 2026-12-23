@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useState} from "react";
-import {elapsedSeconds,messageStamp} from "../lib/chat-tempos";
+import {elapsedSeconds,messageStamp,formatElapsed} from "../lib/chat-tempos";
 export function MessageTime({value}){
   const stamp=messageStamp(value);
   return <><div className="message-time" title="Horário de Brasília">{stamp?stamp.day+" · "+stamp.time:"Data original indisponível"}</div>
@@ -13,7 +13,7 @@ export function ThinkingClock({start}){
   const [now,setNow]=useState(()=>Date.now());
   useEffect(()=>{setNow(Date.now());const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[start]);
   const seconds=elapsedSeconds(start,now);
-  return <span className="thinking-clock">Pensando{seconds!==null?" há "+seconds+"s":"…"}</span>;
+  return <span className="thinking-clock">Pensando{seconds!==null?" há "+formatElapsed(seconds):"…"}</span>;
 }
 
 function stageType(label){
@@ -37,9 +37,10 @@ export function ThinkingStage({label}){
       .thinking-stage{display:flex;align-items:center;gap:7px;margin-top:4px;min-height:18px;animation:appear .25s ease-out}
       .stage-icon{width:16px;height:16px;display:grid;place-items:center;flex:none;color:#99aac1}
       svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}
-      .stage-label{font-size:11.5px;line-height:1.45;color:#92949f}
+      .stage-label{font-size:11.5px;line-height:1.45;color:#92949f;background:none!important;-webkit-text-fill-color:currentColor;opacity:1;isolation:isolate}
       :global(html[data-theme="light"]) .stage-label{color:#52637a}
-      .stage-label{animation:fade 2.4s ease-in-out infinite}
+      .stage-label{animation:softGlow 2.4s ease-in-out infinite}
+      @keyframes softGlow{0%,100%{text-shadow:0 0 0 transparent}50%{text-shadow:0 0 7px #8399b966}}
       .search svg{animation:look 1.8s ease-in-out infinite}
       .scan-line{animation:scan 1.6s ease-in-out infinite}
       .save svg{animation:fade 1.8s ease-in-out infinite}
@@ -50,8 +51,10 @@ export function ThinkingStage({label}){
       @keyframes look{0%,100%{transform:translateX(0)}50%{transform:translateX(1.5px)}}
       @keyframes scan{0%,100%{transform:translateY(0)}50%{transform:translateY(3px)}}
       @keyframes fade{0%,100%{opacity:.45}50%{opacity:1}}
+      @media(forced-colors:active){.stage-label{color:CanvasText;-webkit-text-fill-color:CanvasText;text-shadow:none}}
       @media(prefers-reduced-motion:reduce){*,svg,.scan-line,.dots i,.stage-label{animation:none!important}.stage-label{background:none;color:#92949f}:global(html[data-theme="light"]) .stage-label{color:#646975}}
     `}</style>
   </div>;
 }
+
 
