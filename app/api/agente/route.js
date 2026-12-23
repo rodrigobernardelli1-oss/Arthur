@@ -490,11 +490,11 @@ async function handleAgent(request, internalProgress = () => {}) {
     }
     writeDeclarations.push({
       type: "function", name: "propor_acao",
-      description: "Registra a alteração solicitada explicitamente ou prepara proposta se a intenção for incerta. Para pagamento, procure primeiro o lançamento financeiro atual e informe seu ID. Para outros setores, use registro operacional vinculado à referência.",
+      description: "Prepara uma proposta para confirmação do usuário. Para exclusão solicitada explicitamente, localize o registro exato e proponha excluir_financeiro ou excluir_setor com registro_id. Para pagamento, procure primeiro o lançamento financeiro atual e informe seu ID. Para outros setores, use registro operacional vinculado à referência.",
       parameters: {
         type: "object", additionalProperties: false, required: ["acao"],
         properties: {
-          acao: { type: "string", enum: ["criar_financeiro","baixar_financeiro","registrar_setor","atualizar_setor"] },
+          acao: { type: "string", enum: ["criar_financeiro","baixar_financeiro","registrar_setor","atualizar_setor","excluir_financeiro","excluir_setor"] },
           setor: { type: "string", enum: ["producao","logistica","compras","comercial","auditoria","arte"] },
           registro_id: { type: "string" }, referencia: { type: "string" }, descricao: { type: "string" },
           tipo: { type: "string", enum: ["saldo_inicial","conta_pagar","conta_receber","salario","retirada","entrada_caixa","saida_caixa"] },
@@ -801,28 +801,8 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
         id,usuario_id:authData.user.id,request_id:requestId,acao:action,dados:data,resumo:summary
       });
       if (error && error.code !== "23505") return {error:"Não consegui preparar o registro. Nenhuma alteração foi confirmada."};
-      if (!autoExecute) return {proposta_pendente:true,id,resumo:summary};
-      const {data:decision,error:decisionError}=await supabase.rpc("arthur_decidir_acao",{p_id:id,p_confirmar:true});
-      if (decisionError || decision?.status!=="confirmada")
-        return {error:decisionError?.message || "Não foi possível confirmar a gravação.",id};
-      if (data.baixa_documentada) {
-        const payment=data.baixa_documentada;
-        const {data:row,error:readError}=await supabase.from("financeiro_lancamentos")
-          .select("id,descricao,valor,status,atualizado_em").eq("id",decision.resultado?.id).single();
-        if (readError || !row) return {error:"O título foi criado. Não consegui conferir a baixa.",id,parcial:true};
-        if (row.status==="pago") return {saved:true,id,resultado:decision.resultado};
-        const childId=stableUuid(id+":baixa");
-        const child={registro_id:String(row.id),descricao:row.descricao,valor:Number(row.valor),
-          data:payment.data,banco:payment.banco,versao:row.atualizado_em,origem_proposta:id,data_assumida:!!payment.data_assumida};
-        const {error:insertError}=await supabase.from("arthur_acoes_pendentes").insert({
-          id:childId,usuario_id:authData.user.id,request_id:requestId,acao:"baixar_financeiro",
-          dados:child,resumo:"Baixa documentada · "+row.descricao
-        });
-        if (insertError && insertError.code!=="23505") return {error:"O título foi criado. A baixa ficou pendente.",id,parcial:true};
-        const {data:paid,error:payError}=await supabase.rpc("arthur_decidir_acao",{p_id:childId,p_confirmar:true});
-        if (payError || paid?.status!=="confirmada") return {error:"O título foi criado. A baixa ficou pendente: "+(payError?.message||""),id,parcial:true};
-      }
-      return {saved:true,id,resumo:summary,resultado:decision.resultado};
+      return {proposta_pendente:true,id,resumo:summary};
+
     }
     async function prepareDirectAction(action, data, explanation, reported=false) {
       const outcome=await stageAction(action,data,explicitActionRequest(message) || affirmative || reported);
@@ -1458,7 +1438,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
             }
           }
         } else if (call.name === "propor_acao") {
-          const actions = ["criar_financeiro","baixar_financeiro","registrar_setor","atualizar_setor"];
+          const actions = ["criar_financeiro","baixar_financeiro","registrar_setor","atualizar_setor","excluir_financeiro","excluir_setor"];
           const sectors = ["producao","logistica","compras","comercial","auditoria","arte"];
           const types = ["saldo_inicial","conta_pagar","conta_receber","salario","retirada","entrada_caixa","saida_caixa"];
           const clean = (v, n=500) => typeof v === "string" ? v.trim().slice(0,n) : "";
@@ -1499,6 +1479,27 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
                 d.data ||= row.data_referencia || "";
                 d.detalhes ||= row.detalhes || "";
                 d.versao = row.atualizado_em;
+              }
+            }
+          }
+          if (!issue && ["excluir_financeiro","excluir_setor"].includes(args.acao)) {
+            const explicit=/\b(exclu(?:ir|a|e)|apagu(?:e|ar)|remov(?:a|er)|cancel(?:ar|e))\b/i.test(normalizeAction(message));
+            if (!explicit) issue="A exclusão exige um pedido explícito.";
+            else if (args.acao==="excluir_financeiro") {
+              if (!/^\d+$/.test(d.registro_id)) issue="Informe o ID do lançamento financeiro.";
+              else {
+                const {data:row,error}=await supabase.from("financeiro_lancamentos")
+                  .select("id,descricao,favorecido,valor,status,atualizado_em").eq("id",Number(d.registro_id)).maybeSingle();
+                if(error || !row || !["aberto","confirmado"].includes(row.status)) issue="Lançamento indisponível ou já liquidado. Confira o título.";
+                else {d.descricao=row.descricao;d.favorecido=row.favorecido||"";d.valor=Number(row.valor);d.versao=row.atualizado_em;}
+              }
+            } else {
+              if(!sectors.includes(d.setor) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(d.registro_id)) issue="Informe o setor e o ID do registro.";
+              else {
+                const {data:row,error}=await supabase.from("arthur_registros_operacionais")
+                  .select("referencia,descricao,atualizado_em").eq("id",d.registro_id).eq("setor",d.setor).maybeSingle();
+                if(error || !row) issue="Registro operacional não encontrado.";
+                else {d.referencia=row.referencia;d.descricao=row.descricao;d.versao=row.atualizado_em;}
               }
             }
           }
