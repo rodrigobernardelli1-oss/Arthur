@@ -47,6 +47,13 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
           detail:{requestId:data.request_id,originalRequestId:requestId,content:data.mensagem}
         }));
       }
+      if(confirm && !payment && data.status==="confirmada"){
+        const verb=["excluir_financeiro","excluir_setor"].includes(item?.acao)?"Exclusão confirmada":"Alteração confirmada";
+        const detail=[item?.dados?.descricao,item?.dados?.referencia].filter(Boolean).join(" · ");
+        window.dispatchEvent(new CustomEvent("arthur:acao-confirmada", {
+          detail:{requestId:"acao:"+id,originalRequestId:requestId,content:"✅ "+verb+(detail?" · "+detail:"")+"."}
+        }));
+      }
       if(data.status!=="pendente") onDecided?.(data.status,id);
     } catch(e) {
       setError(e?.message || "Não foi possível concluir. Confira o financeiro antes de tentar novamente.");
