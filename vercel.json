@@ -95,6 +95,15 @@
     {
       "path": "/api/push/horario/23",
       "schedule": "0 23 * * *"
+    },
+    {
+      "path": "/api/backup/automatico",
+      "schedule": "59 2 * * *"
+    },
+    {
+      "path": "/api/backup/fechar",
+      "schedule": "0 3 * * *"
     }
   ]
 }
+
