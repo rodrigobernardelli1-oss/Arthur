@@ -1,3 +1,4 @@
+import {financialReportIntent} from "../../../lib/financial-report-intent.mjs";
 import {initScan,advanceScan,scanOrigin} from "../../../lib/scan-export.js";
 import {parseSlash} from "../../../lib/slash-commands.js";
 import { createClient } from "@supabase/supabase-js";
@@ -79,7 +80,8 @@ async function run(ctx,id) {
       }
     }
     if(!final || !final.ok || final.payload?.error) throw new Error(final?.payload?.error || "A consulta não foi concluída.");
-    if(job.payload.outputMode==="pdf") {
+    const inferred=financialReportIntent(job.payload.message,job.payload.history||[],new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()),job.payload.folder);
+    if(job.payload.outputMode==="pdf" || inferred?.pdf) {
       const {data:current}=await db.from("arthur_chat_jobs").select("status").eq("id",id).maybeSingle();
       if(current?.status!=="running")return;
       if(!final.payload.answer || final.payload.historySaved===false)throw new Error("A resposta não foi salva para gerar o PDF.");

@@ -1,3 +1,5 @@
+import {financialReportIntent,isAcknowledgement} from "../../../lib/financial-report-intent.mjs";
+import {runClosingReport} from "../../../lib/financial-closing-report.mjs";
 import {selectedChatModel} from "../../../lib/chat-models-server.js";
 import {isSimpleGreeting,quickGreeting} from "../../../lib/fast-chat.js";
 import {parseSlash,scanTerms} from "../../../lib/slash-commands.js";
@@ -509,6 +511,18 @@ async function handleAgent(request, internalProgress = () => {}) {
     const history = Array.isArray(body.history) ? body.history.slice(-20)
       .filter((m) => ["user", "model", "assistant"].includes(m.role) && typeof m.content === "string")
       .map((m) => ({ role: m.role === "model" ? "assistant" : m.role, content: m.content.slice(0, 2000) })) : [];
+
+    // Relatórios financeiros com período explícito ou herdado são montados das linhas verificadas.
+    const closingIntent=!attachments.length&&!slash.command?financialReportIntent(message,history,todaySaoPaulo(),folder):null;
+    if(closingIntent){
+      onProgress("Conferindo pagamentos e títulos do período…");
+      const answer=await runClosingReport(supabase,authData.user.id,closingIntent,scanPaymentHistory,onProgress);
+      return json(200,{answer,historySaved:await saveTurn(answer)});
+    }
+    if(!attachments.length&&!slash.command&&!body.outputMode&&isAcknowledgement(message)){
+      const reply=(!preferredModel?await quickGreeting(message,history,openaiKeys,googleKeys,request.signal):null)||"Combinado, Rodrigo.";
+      return json(200,{answer:reply,historySaved:await saveTurn(reply,{skipArt:true})});
+    }
 
     if(!preferredModel && !attachments.length && !slash.command && !body.outputMode && isSimpleGreeting(message)){
       const answer=await quickGreeting(message,history,openaiKeys,googleKeys,request.signal);
