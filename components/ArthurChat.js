@@ -1,7 +1,7 @@
+"use client";
 import ScanDownload from "./ScanDownload";
 import {SlashPicker,CommandBadge} from "./SlashPicker";
 import {COMMANDS,parseSlash} from "../lib/slash-commands";
-"use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Shell from "./Shell";
