@@ -1,3 +1,5 @@
+import {initScan,advanceScan,scanOrigin} from "../../../lib/scan-export.js";
+import {parseSlash} from "../../../lib/slash-commands.js";
 import { createClient } from "@supabase/supabase-js";
 import { waitUntil } from "@vercel/functions";
 import { POST as answer } from "../agente/route";
@@ -96,6 +98,14 @@ export async function POST(request) {
     const {error}=await ctx.db.from("arthur_chat_jobs").update({status:"cancelled",progresso:"Pausado",atualizado_em:new Date().toISOString()}).eq("id",id).eq("usuario_id",ctx.user).in("status",["queued","running"]);
     return error?reply(500,{error:"Não consegui pausar."}):reply(200,{ok:true});
   }
+  if(action==="expire"){
+    const {data:job}=await ctx.db.from("arthur_chat_jobs").select("atualizado_em,status").eq("id",id).eq("usuario_id",ctx.user).maybeSingle();
+    if(job && ["queued","running"].includes(job.status) && Date.now()-Date.parse(job.atualizado_em)>330000){
+      await ctx.db.from("arthur_chat_jobs").update({status:"error",erro:"A execução foi interrompida pelo servidor. Envie a mensagem novamente. A varredura salva pode ser retomada.",atualizado_em:new Date().toISOString()})
+        .eq("id",id).eq("usuario_id",ctx.user).eq("status",job.status).eq("atualizado_em",job.atualizado_em);
+    }
+    return reply(200,{ok:true});
+  }
   if(action==="resume"){
     const {data}=await ctx.db.from("arthur_chat_jobs").select("id,status").eq("id",id).eq("usuario_id",ctx.user).maybeSingle();
     if(data?.status==="queued")waitUntil(run(ctx,id));
@@ -106,6 +116,14 @@ export async function POST(request) {
   if(!chat)return reply(404,{error:"Conversa não encontrada."});
   const {error}=await ctx.db.from("arthur_chat_jobs").insert({id,usuario_id:ctx.user,conversa_id:payload.conversationId,payload:{...payload,requestId:id}});
   if(error && error.code!=="23505")return reply(500,{error:"Não consegui iniciar a consulta. Verifique a atualização do banco."});
+  if(parseSlash(payload.message).command==="varredura"){
+    const origin=scanOrigin(request);
+    waitUntil((async()=>{
+      await initScan(ctx.db,ctx.user,id,payload.message);
+      await advanceScan(ctx,id,origin);
+    })().catch(()=>{}));
+  }
   waitUntil(run(ctx,id));
   return reply(202,{id});
 }
+
