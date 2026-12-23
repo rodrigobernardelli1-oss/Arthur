@@ -39,7 +39,7 @@ export async function POST(request){
  try{
   const ctx=await owner(request);if(!ctx)return json({error:"Entre novamente no Arthur."},401);
   const body=await request.json();
-  const result=await createBackup(ctx.db,ctx.id,body.data,body.tipo,false);
+  const result=await createBackup(ctx.db,ctx.id,body.data,body.tipo,false,process.env.ARTHUR_BACKUP_USER_ID===ctx.id?ctx.admin:null);
   return json({backup:result},201);
  }catch(e){return json({error:e.message||"Não consegui gerar o backup."},400);}
 }
