@@ -23,10 +23,8 @@ create table if not exists public.arthur_backup_auditoria (
 create index if not exists arthur_backup_auditoria_data on public.arthur_backup_auditoria(empresa_id, ocorrido_em, id);
 alter table public.arthur_backup_auditoria enable row level security;
 revoke all on public.arthur_backup_auditoria from anon, authenticated;
-grant select on public.arthur_backup_auditoria to authenticated;
+grant select on public.arthur_backup_auditoria to service_role;
 drop policy if exists arthur_backup_leitura on public.arthur_backup_auditoria;
-create policy arthur_backup_leitura on public.arthur_backup_auditoria for select to authenticated
- using (empresa_id='MEGA_SUL' and (usuario_id is null or usuario_id=auth.uid()));
 
 create or replace function public.arthur_backup_capturar() returns trigger
 language plpgsql security definer set search_path=pg_catalog,public as $$
