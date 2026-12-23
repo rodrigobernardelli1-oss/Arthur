@@ -16,7 +16,7 @@ export async function GET(request){
   const db=admin();
   const {data,error}=await db.auth.admin.getUserById(user);
   if(error||!data.user)return Response.json({error:"Conta configurada indisponível."},{status:503});
-  const backup=await createBackup(db,user,day,"geral",true);
+  const backup=await createBackup(db,user,day,"geral",true,db);
   return Response.json({data:day,completo:backup.completo},{status:backup.completo?200:503});
  }catch{return Response.json({error:"Backup automático não concluído.",data:day},{status:503});}
 }
