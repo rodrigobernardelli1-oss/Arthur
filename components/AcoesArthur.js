@@ -29,52 +29,25 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
       });
     return ()=>{active=false;};
   },[requestId]);
-  // A confirmação abrange a inclusão e a baixa. As duas operações usam o RPC
-  // existente; se a segunda falhar, o título permanece aberto e pode ser concluído.
-  async function completeDocumented(item, result) {
-    const payment=item.dados.baixa_documentada;
-    const id=result?.id;
-    if (!id) throw new Error("O lançamento foi confirmado sem ID retornado. Confira o financeiro.");
-    const {data:row,error:readError}=await supabase.from("financeiro_lancamentos")
-      .select("id,descricao,valor,status,atualizado_em").eq("id",id).single();
-    if (readError || !row) throw new Error("O título foi criado. Não foi possível conferir a baixa.");
-    if (row.status==="pago") { setItems(old=>old.map(x=>x.id===item.id?{...x,baixaConcluida:true}:x)); return; }
-    if (!["aberto","confirmado"].includes(row.status)) throw new Error("O status do título mudou. Confira o financeiro.");
-    const {data:auth,error:authError}=await supabase.auth.getUser();
-    if (authError || !auth?.user) throw new Error("O título foi criado. Entre novamente para concluir a baixa.");
-    // ID determinístico para recuperar uma tentativa interrompida.
-    const bytes=new TextEncoder().encode(item.id+":baixa");
-    const hash=[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(b=>b.toString(16).padStart(2,"0")).join("").slice(0,32);
-    const childId=hash.slice(0,8)+"-"+hash.slice(8,12)+"-4"+hash.slice(13,16)+"-a"+hash.slice(17,20)+"-"+hash.slice(20,32);
-    const data={registro_id:String(id),descricao:row.descricao,valor:Number(row.valor),data:payment.data,
-      banco:payment.banco,versao:row.atualizado_em,origem_proposta:item.id};
-    const {error:insertError}=await supabase.from("arthur_acoes_pendentes").insert({
-      id:childId,usuario_id:auth.user.id,request_id:requestId,acao:"baixar_financeiro",dados:data,
-      resumo:"Baixa documentada · "+row.descricao
-    });
-    if (insertError && insertError.code!=="23505") throw new Error("O título foi criado, mas não consegui preparar a baixa. Confira o financeiro.");
-    const {data:decision,error:decisionError}=await supabase.rpc("arthur_decidir_acao",{p_id:childId,p_confirmar:true});
-    if (decisionError || decision?.status!=="confirmada") throw new Error("O título foi criado. A baixa ainda precisa ser conferida. "+(decisionError?.message||""));
-    setItems(old=>[...old.filter(x=>x.id!==childId).map(x=>x.id===item.id?{...x,baixaConcluida:true}:x),{id:childId,acao:"baixar_financeiro",dados:data,status:"confirmada",resultado:decision.resultado}]);
-  }
   async function decide(id, confirm, resume=false) {
     if (busy) return;
     setBusy(id); setError("");
     const item=items.find(x=>x.id===id);
     try {
-      let decision;
-      if (resume) decision={status:item.status,resultado:item.resultado};
-      else {
-        const rpc=["excluir_financeiro","excluir_setor"].includes(item?.acao)?"arthur_decidir_exclusao":"arthur_decidir_acao";
-        const {data,error}=await supabase.rpc(rpc,{p_id:id,p_confirmar:confirm});
-        if (error) throw error;
-        decision=data;
-        if (data?.status) setItems(old=>old.map(x=>x.id===id?{...x,status:data.status,resultado:data.resultado}:x));
+      const payment=confirm && (item?.acao==="baixar_financeiro" || !!item?.dados?.baixa_documentada);
+      const rpc=payment ? "arthur_confirmar_pagamento" :
+        ["excluir_financeiro","excluir_setor"].includes(item?.acao) ? "arthur_decidir_exclusao" : "arthur_decidir_acao";
+      const {data,error}=await supabase.rpc(rpc,payment ? {p_id:id} : {p_id:id,p_confirmar:confirm});
+      if (error) throw error;
+      if (!data?.status) throw new Error("Não consegui confirmar a alteração.");
+      setItems(old=>old.map(x=>x.id===id?{...x,status:data.status,resultado:data.resultado,
+        baixaConcluida:!!data.resultado?.baixa_concluida}:x));
+      if (payment && data.status==="confirmada" && data.mensagem) {
+        window.dispatchEvent(new CustomEvent("arthur:pagamento-confirmado", {
+          detail:{requestId:data.request_id,originalRequestId:requestId,content:data.mensagem}
+        }));
       }
-      if (confirm && decision?.status==="confirmada" && item?.dados?.baixa_documentada) {
-        await completeDocumented(item,decision.resultado);
-      }
-      if(decision?.status && decision.status!=="pendente") onDecided?.(decision.status,id);
+      if(data.status!=="pendente") onDecided?.(data.status,id);
     } catch(e) {
       setError(e?.message || "Não foi possível concluir. Confira o financeiro antes de tentar novamente.");
     } finally { setBusy(""); }
@@ -92,7 +65,7 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
   return items.length ? <div>{items.map(item=><div key={item.id} style={box}>
     <strong>{item.dados?.baixa_documentada ? "Registrar e dar baixa no financeiro" : labels[item.acao] || "Ação"}</strong>
     <dl style={{margin:"8px 0"}}>{Object.entries(item.dados||{}).filter(([k,v])=>fields[k] && v!=="" && v!=null).map(([k,v])=>
-      <div key={k} style={{display:"flex",gap:8,flexWrap:"wrap"}}><dt style={{opacity:.75}}>{fields[k]}</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{display(k,v)}</dd></div>)}</dl>
+      <div key={k} style={{display:"flex",gap:8,flexWrap:"wrap"}}><dt style={{opacity:.75}}>{fields[k]}</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{k==="status" && item.dados?.baixa_documentada ? "Pago após confirmação" : display(k,v)}</dd></div>)}</dl>
     {item.dados?.baixa_documentada && <p>Pagamento em {display("data",item.dados.baixa_documentada.data)} · {item.dados.baixa_documentada.banco}</p>}
     {item.status==="pendente" ? <>
       <p>{item.dados?.baixa_documentada ? "Confirmar a criação do título e a baixa com os dados acima?" : ["excluir_financeiro","excluir_setor"].includes(item.acao) ? "Deseja confirmar esta exclusão?" : "Deseja integrar esta alteração ao banco?"}</p>
@@ -101,7 +74,7 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
         <button type="button" style={button} disabled={!!busy} onClick={()=>decide(item.id,false)}>{compact?"Não":"Não integrar"}</button>
       </div>
     </> : <div role="status">{item.status==="confirmada" ? (
-      item.dados?.baixa_documentada && !item.baixaConcluida && !items.some(x=>x.dados?.origem_proposta===item.id && x.status==="confirmada")
+      item.dados?.baixa_documentada && !item.baixaConcluida && !item.resultado?.baixa_concluida && !items.some(x=>x.dados?.origem_proposta===item.id && x.status==="confirmada")
         ? <><p>Título registrado. Confira se a baixa foi concluída.</p><button type="button" style={button} disabled={!!busy} onClick={()=>decide(item.id,true,true)}>Conferir e concluir baixa</button></>
         : <><span>{item.resultado?.excluido_em ? "Registro excluído ou cancelado." : "Alteração confirmada no banco."}</span>
           {!item.resultado?.excluido_em && !item.dados?.baixa_documentada && ["criar_financeiro","registrar_setor"].includes(item.acao) &&
