@@ -1,4 +1,5 @@
 import "./globals.css";
+import "./christmas.css";
 export const metadata = {
   title: "Arthur 3.0 · Mega Sul",
   applicationName: "Arthur 3.0",
