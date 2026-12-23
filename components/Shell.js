@@ -9,6 +9,8 @@ import SupportChat from "./SupportChat";
 import { runSavedSync } from "../lib/sector-sync-store";
 import {useSidebarLayout,setSidebarCollapsed} from "../lib/sidebar-layout";
 import SidebarToggle from "./SidebarToggle";
+import SystemUpdateBanner from "./SystemUpdateBanner";
+import BackgroundJobs from "./BackgroundJobs";
 export const MODULOS = [
   ["financeiro", "💲 Financeiro"], ["producao", "🏭 Produção e OS"], ["logistica", "🚚 Logística e Veículos"],
   ["compras", "📦 Compras e Estoque"], ["comercial", "🤝 Comercial e Clientes"], ["auditoria", "📊 Auditoria e Balanços"],
@@ -40,6 +42,8 @@ export default function Shell({ titulo, sub, children, mobileCompact = false }) 
         <a href={preLink(AREAS.some(([k])=>path==="/"+k)?path.slice(1):null)} className={path==="/pre-lancamentos"?"on":""} title="Pré-lançamentos" aria-label="Pré-lançamentos"><span className="navigation-icon" aria-hidden="true">📥</span><span className="navigation-label">Pré-lançamentos</span></a>
         {MODULOS.map(([k,n])=>{const split=n.indexOf(" ");return <a key={k} href={"/"+k} className={path==="/"+k?"on":""} title={n.slice(split+1)} aria-label={n.slice(split+1)}><span className="navigation-icon" aria-hidden="true">{n.slice(0,split)}</span><span className="navigation-label">{n.slice(split+1)}</span></a>;})}
         <a href="/backup" className={path==="/backup"?"on":""} title="Backup" aria-label="Backup"><span className="navigation-icon" aria-hidden="true">💾</span><span className="navigation-label">Backup</span></a>
+        <BackgroundJobs />
+        <SystemUpdateBanner />
       </nav>
       <style jsx global>{`
         .sidebar-toggle{display:inline-grid;place-items:center;width:34px;height:34px;flex:none;padding:0;border:0;border-radius:9px;background:transparent;color:var(--muted);cursor:pointer}

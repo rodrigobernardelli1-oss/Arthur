@@ -33,9 +33,10 @@ async function run(ctx,id) {
     try {
       const {data:row}=await db.from("arthur_chat_jobs").select("status").eq("id",id).eq("usuario_id",user).maybeSingle();
       if(row?.status!=="running") controller.abort();
+      else await db.from("arthur_chat_jobs").update({atualizado_em:new Date().toISOString()}).eq("id",id).eq("usuario_id",user).eq("status","running");
     } catch {} finally {checking=false;}
   };
-  const timer=setInterval(()=>void check(),2000);
+  const timer=setInterval(()=>void check(),15000);
   try {
     if(job.payload.outputMode==="image" && job.payload.messageStoragePath) {
       const path=String(job.payload.messageStoragePath);

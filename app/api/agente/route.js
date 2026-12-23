@@ -414,7 +414,8 @@ async function handleAgent(request, internalProgress = () => {}) {
       }
       if (pages?.some(p => p.text)) {
         onProgress("Salvando o documento na base de conhecimento…");
-        await indexAttachment(supabase, folder, item, pages);
+        try { await indexAttachment(supabase, folder, item, pages); }
+        catch { item.indexWarning = "O arquivo foi lido, mas a indexação na base de conhecimento falhou. O conteúdo continua disponível para esta análise."; }
       }
     }
     const actualBytes = attachments.reduce((total, item) => total + (item.size || Math.ceil(item.data.length * 3 / 4)), 0);

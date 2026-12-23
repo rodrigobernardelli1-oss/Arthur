@@ -637,7 +637,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }, [refreshConversations,chatReload]);
 
   async function createConversation(folderName = lockFolder ? initialFolder : ([ALL_FOLDERS,BUSCA_PASTA].includes(selectedFolder) ? FOLDERS[0] : selectedFolder)) {
-    if (busy || switching) return;
+    if ((busy && !activeJob) || switching) return;
     setError(""); setHistoryWarning("");
     const id = newId();
     const createdAt = new Date().toISOString();
@@ -649,6 +649,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     } catch(e) {
       setChatLoadFailed(true); setHistoryWarning(chatLoadError(e)); return;
     }
+    setActiveJob("");setActiveScan(false);setBusy(false);setJobStarted(null);setProgress("");setProgressSteps([]);
     setConversations((old) => [{ id, titulo: "Nova conversa", pasta: folderName, criado_em: createdAt, atualizado_em: createdAt }, ...old]);
     setSelectedFolder(folderName); setShowArchived(false);
     setConversationId(id); window.localStorage.setItem(storageKey, id);
@@ -661,11 +662,12 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       if(selectedFolder===BUSCA_PASTA) setSelectedFolder(conversations.find(item=>item.id===id)?.pasta || FOLDERS[0]);
       setMobileSidebarOpen(false); return true;
     }
-    if (busy || switching) return false;
+    if ((busy && !activeJob) || switching) return false;
     setFindOpen(false);
     setSwitching(true); setError(""); setHistoryWarning("");
     try {
       await loadConversationMessages(id);
+      setActiveJob("");setActiveScan(false);setBusy(false);setJobStarted(null);setProgress("");setProgressSteps([]);setProgressOpen(false);
       setConversationId(id); window.localStorage.setItem(storageKey, id);
       setMobileSidebarOpen(false); setMobileModulePickerOpen(false);
       setSelectedFolder(conversations.find((item) => item.id === id)?.pasta || (lockFolder ? initialFolder : FOLDERS[0]));
@@ -962,10 +964,10 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
           onKeyDown={event=>{if(event.key==="Enter") saveConversationTitle(item.id); if(event.key==="Escape") setEditingId("");}} />
         <button type="button" title="Salvar nome" onClick={()=>saveConversationTitle(item.id)}>✓</button>
       </div> : <>
-        <button type="button" title={item.titulo} onClick={()=>openConversation(item.id)} className="chat-item" disabled={busy||switching}>
+        <button type="button" title={item.titulo} onClick={()=>openConversation(item.id)} className="chat-item" disabled={(busy&&!activeJob)||switching}>
           {item.fixado_em && <ChatPinMark />}{item.titulo||"Nova conversa"}
         </button>
-        <ChatActions chat={item} org={org} disabled={busy||switching||!orgReady}
+        <ChatActions chat={item} org={org} disabled={(busy&&!activeJob)||switching||!orgReady}
           onRename={chat=>{setEditingId(chat.id);setEditingTitle(chat.titulo||"");}}
           onSearch={async chat=>{if(await openConversation(chat.id)) setFindOpen(true);}} />
       </>}
