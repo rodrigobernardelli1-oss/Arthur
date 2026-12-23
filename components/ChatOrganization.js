@@ -115,6 +115,7 @@ export function useChatOrganization({ conversations, setConversations, onHide, o
 function MenuIcon({name}) {
   const paths={
     more:<><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></>,
+    search:<><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></>,
     edit:<><path d="m14 5 5 5M4 20l4.5-1 12-12a2 2 0 0 0-3-3l-12 12L4 20z"/></>,
     pin:<><path d="m14 3 7 7-3 1-4 4-1 4-8-8 4-1 4-4 1-3zM9 15l-6 6"/></>,
     archive:<><path d="M3 4h18v5H3zM5 9v11h14V9M9 13h6"/></>,
@@ -127,7 +128,7 @@ export function ChatPinMark() {
   return <span className="org-pin-mark" aria-label="Chat fixado"><MenuIcon name="pin"/></span>;
 }
 
-export function ChatActions({chat, org, disabled, onRename}) {
+export function ChatActions({chat, org, disabled, onRename, onSearch}) {
   const [open,setOpen]=useState(false), [position,setPosition]=useState({top:0,left:0});
   const trigger=useRef(null), menu=useRef(null), timer=useRef(null), latched=useRef(false);
   const menuId="chat-actions-"+chat.id;
@@ -137,7 +138,7 @@ export function ChatActions({chat, org, disabled, onRename}) {
     clearTimer();
     const rect=trigger.current?.getBoundingClientRect();
     if(!rect || disabled) return;
-    const width=190, height=180;
+    const width=190, height=220;
     setPosition({left:Math.max(8,Math.min(window.innerWidth-width-8,rect.right-width)),
       top:Math.max(8,Math.min(window.innerHeight-height-8,rect.bottom+4))});
     setOpen(true);
@@ -175,6 +176,7 @@ export function ChatActions({chat, org, disabled, onRename}) {
     items[next]?.focus();
   }
   const actions=[
+    ["search","Buscar",()=>onSearch?.(chat)],
     ["edit","Renomear",()=>onRename?.(chat)],
     ["pin",chat.fixado_em?"Desafixar":"Fixar no topo",()=>org.pin(chat)],
     ["archive",chat.arquivado_em?"Desarquivar":"Arquivar",()=>org.archive(chat)],
