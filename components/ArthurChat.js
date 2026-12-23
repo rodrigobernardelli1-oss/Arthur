@@ -1,4 +1,7 @@
 "use client";
+import ChatModelPicker from "./ChatModelPicker";
+import SidebarToggle from "./SidebarToggle";
+import {useDesktopSidebarCollapsed} from "../lib/sidebar-layout";
 import ScanDownload from "./ScanDownload";
 import {SlashPicker,CommandBadge} from "./SlashPicker";
 import {COMMANDS,parseSlash} from "../lib/slash-commands";
@@ -271,6 +274,12 @@ function renderAssistantText(content, chartRequested = false) {
 function readableProgress(value) {
   const message = String(value || "").trim().replace(/…$/, "");
   if (/procurando registros em (.+)/i.test(message)) return `Buscando dados: ${message.match(/procurando registros em (.+)/i)[1]}`;
+  if (/varrendo|varredura.*(iniciada|andamento)/i.test(message)) return "Varrendo fontes e históricos";
+  if (/backup/i.test(message)) return "Conferindo backups";
+  if (/extraindo|extração/i.test(message)) return "Extraindo conteúdo dos arquivos";
+  if (/cruzando|cruzar/i.test(message)) return "Cruzando informações";
+  if (/calculando|recalculando/i.test(message)) return "Conferindo cálculos";
+  if (/gerando (o )?pdf|criando (o )?pdf/i.test(message)) return "Preparando o PDF";
   if (/lendo os arquivos enviados/i.test(message)) return "Lendo os arquivos anexados";
   if (/separando arte final/i.test(message)) return "Separando arte, gabarito e referências";
   if (/enviando arquivo (.+) para conferência segura/i.test(message)) return `Preparando arquivo ${message.match(/enviando arquivo (.+) para conferência segura/i)[1]}`;
@@ -317,6 +326,7 @@ function PdfReportAttachment({file}){
 }
 
 export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "" }) {
+  const sidebarCollapsed=useDesktopSidebarCollapsed();
   const [messages, setMessages] = useState([]);
   const [visibleCount,setVisibleCount]=useState(60);
   const previousScroll=useRef(null);
@@ -372,6 +382,9 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [chatReload,setChatReload]=useState(0);
   const [showArchived,setShowArchived]=useState(false);
   const [customFolders, setCustomFolders] = useState([]);
+  const [modelChoice,setModelChoice]=useState("auto");
+  useEffect(()=>{try{setModelChoice(localStorage.getItem("arthur-model-choice")||"auto");}catch{}},[]);
+  function changeModel(id){setModelChoice(id);try{localStorage.setItem("arthur-model-choice",id);}catch{}}
   const [text, setText] = useState("");
   const [slash,setSlash]=useState("");
   const [slashIndex,setSlashIndex]=useState(0);
@@ -544,18 +557,18 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       rows.push(...(data || []));
       if (!data || data.length < 500) break;
     }
-    const jobTimes=new Map();
+    const jobTimes=new Map(),modelNames=new Map();
     const ids=[...new Set(rows.filter(r=>r.papel==="assistant" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.request_id||"")).map(r=>r.request_id))];
     for(let i=0;i<ids.length;i+=100){
-      const {data:jobs,error}=await supabase.from("arthur_chat_jobs").select("id,status,iniciado_em,atualizado_em").in("id",ids.slice(i,i+100)).eq("conversa_id",id);
-      if(!error)for(const job of jobs||[])if(job.status==="complete")jobTimes.set(job.id,elapsedSeconds(job.iniciado_em,job.atualizado_em));
+      const {data:jobs,error}=await supabase.from("arthur_chat_jobs").select("id,status,iniciado_em,atualizado_em,resultado").in("id",ids.slice(i,i+100)).eq("conversa_id",id);
+      if(!error)for(const job of jobs||[])if(job.status==="complete"){jobTimes.set(job.id,elapsedSeconds(job.iniciado_em,job.atualizado_em));modelNames.set(job.id,job.resultado?.modelUsed);}
     }
     setMessages(rows.map((row) => {
       const source = row.anexo?.origem === "ChatGPT" ? row.anexo?.sourceUrl : "";
       const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
       const stored = (row.anexo?.tipo==="alerta_boleto" ? row.anexo.arquivos||[] : Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
       const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath, storageBucket: item.storageBucket }));
-      return { id:row.id, boletoItems:row.anexo?.tipo==="alerta_boleto"?row.anexo.boletos||[]:null, role: row.papel, timestamp:row.criado_em, seconds:jobTimes.get(row.request_id), requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
+      return { id:row.id, boletoItems:row.anexo?.tipo==="alerta_boleto"?row.anexo.boletos||[]:null, role: row.papel, timestamp:row.criado_em, seconds:jobTimes.get(row.request_id), modelUsed:modelNames.get(row.request_id), requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
     }));
   }, []);
 
@@ -847,7 +860,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item));
       }
       const response=await fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
-        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:messageStoragePath?"Texto extenso enviado":prompt,messageStoragePath:messageStoragePath||undefined,history:previous,attachments,outputMode:outputMode || (parseSlash(prompt).command==="pdf" || (parseSlash(prompt).command==="varredura" && /\bpdf\b/i.test(prompt))?"pdf":"") || (/\b(?:gerar|gere|crie|criar|faça|fazer|mande|enviar|envie|relatório|relatorio)\b/i.test(prompt) && /\bpdf\b/i.test(prompt) ? "pdf" : "")}})});
+        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:messageStoragePath?"Texto extenso enviado":prompt,messageStoragePath:messageStoragePath||undefined,history:previous,attachments,modelChoice,outputMode:outputMode || (parseSlash(prompt).command==="pdf" || (parseSlash(prompt).command==="varredura" && /\bpdf\b/i.test(prompt))?"pdf":"") || (/\b(?:gerar|gere|crie|criar|faça|fazer|mande|enviar|envie|relatório|relatorio)\b/i.test(prompt) && /\bpdf\b/i.test(prompt) ? "pdf" : "")}})});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||"Não consegui iniciar a consulta.");
       if(editRequest){
@@ -968,9 +981,9 @@ html[data-theme="light"] .chat-sidebar .chat-row.active{background:#eceef2}
 html[data-theme="light"] .chat-sidebar .chat-item{color:#555761}
 html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127}`}</style>
       {org.dialog}{org.notices}
-      <div className={"agent-layout " + (artMode ? "art-layout" : "")}>
+      <div className={"agent-layout " + (artMode ? "art-layout " : "")+(sidebarCollapsed?"folders-collapsed":"")}>
         {mobileSidebarOpen ? <button type="button" className="mobile-sidebar-overlay" aria-label="Fechar histórico" onClick={() => setMobileSidebarOpen(false)} /> : null}
-        <aside className={"chat-sidebar " + (mobileSidebarOpen ? "mobile-visible" : "")}>
+        <aside className={"chat-sidebar " + (mobileSidebarOpen ? "mobile-visible" : "")} aria-hidden={sidebarCollapsed||undefined} inert={sidebarCollapsed?"":undefined}>
           <button type="button" className="saved-responses-button" onClick={() => setSavedOpen(!savedOpen)} aria-expanded={savedOpen}>🔖 Mensagens salvas {savedResponses.length ? `(${savedResponses.length})` : ""}</button>
           {savedOpen && <div className="saved-response-list">
             {savedResponses.length ? savedResponses.map(([id, value]) => <button type="button" key={id} onClick={() => goToResponse(id, value.conversationId)} disabled={busy || switching}>
@@ -997,6 +1010,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         <section className={"chat-panel " + (artMode ? "art-panel" : "")} onDragEnter={dragEnter} onDragOver={dragOver} onDragLeave={dragLeave} onDrop={dropFiles}>
           {draggingFiles && <div className="drop-overlay" role="status"><strong>Solte para anexar ao rascunho</strong><span>O envio acontece só ao clicar em Enviar · até 10 arquivos de 15 MB</span></div>}
           <div className="desktop-chat-context" ref={desktopPickerRef}>
+            <SidebarToggle className="chat-sidebar-toggle"/>
             <button type="button" className="desktop-folder-picker" aria-label={"Pasta atual: "+activeFolder}
               aria-expanded={desktopPickerOpen} onClick={()=>!lockFolder&&setDesktopPickerOpen(v=>!v)} disabled={busy||switching}>
               <span>{activeFolder}</span>{!lockFolder&&<span aria-hidden="true">⌄</span>}
@@ -1065,7 +1079,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             {(busy || switching) && <div className={`working ${progressOpen ? "expanded" : ""}`} aria-live="polite">
               <span className="spinner" />
               <div className="working-content">
-                <div className="working-topline"><strong>{switching ? "Abrindo conversa…" : <ThinkingClock start={jobStarted} />}</strong>{busy && activeJob && <button type="button" className="progress-toggle" onClick={()=>void stopAndEdit()}>■ Pausar e editar</button>}{busy && <button type="button" className="progress-toggle" onClick={() => setProgressOpen((open) => !open)} aria-expanded={progressOpen} aria-label={progressOpen ? "Ocultar etapas da consulta" : "Ver etapas da consulta"}><span>{progressOpen ? "Ocultar etapas" : "Ver etapas"}</span><span className="progress-chevron">{progressOpen ? "⌃" : "⌄"}</span></button>}</div>
+                <div className="working-topline"><strong>{switching ? "Abrindo conversa…" : <ThinkingClock start={jobStarted} />}</strong>{busy && <button type="button" className="progress-toggle" onClick={() => setProgressOpen((open) => !open)} aria-expanded={progressOpen} aria-label={progressOpen ? "Ocultar etapas da consulta" : "Ver etapas da consulta"}><span>{progressOpen ? "Ocultar etapas" : "Ver etapas"}</span><span className="progress-chevron">{progressOpen ? "⌃" : "⌄"}</span></button>}</div>
                 {!switching && <ThinkingStage label={readableProgress(progress) || "Organizando a resposta"} />}
                 {busy && activeScan && activeJob && <ScanDownload id={activeJob} query="" />} 
                 {busy && progressOpen && <ol className="progress-details">{progressSteps.map((step, index) => <li className={index === progressSteps.length - 1 ? "step-current" : "step-done"} key={`${index}-${step}`}><span className="step-marker">{index === progressSteps.length - 1 ? <span className="step-pulse" /> : "✓"}</span><span>{readableProgress(step)}</span></li>)}</ol>}
@@ -1074,27 +1088,26 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           </div>
           <div className={"composer " + (artMode ? "art-composer" : "")}>
             {files.length > 0 && <AttachmentPreviews files={files} onRemove={removeFile} disabled={busy || switching} />}
+            <div className="composer-box" style={{position:"relative"}}>
             <div style={{position:"relative"}}>
             {slashMatch&&slashItems.length>0&&<SlashPicker query={slashMatch[1]} index={slashIndex} onChoose={chooseSlash} onHover={setSlashIndex}/>}
             {slash&&<div style={{marginBottom:6}}><CommandBadge name={slash} onRemove={()=>{setSlash("");setOutputMode("");}}/></div>}
             <div className="voice-input">
             <textarea value={text} onPaste={async (e)=>{
-              if(artMode || busy || switching) return;
+              if(busy || switching) return;
               const pasted=Array.from(e.clipboardData?.files||[]);
               if(!pasted.length)return;
               e.preventDefault();
               
               await stageFiles(pasted);
             }} onKeyDown={e=>{
+              if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){e.preventDefault();if(!busy&&!switching)void send();return;}
               if(slashItems.length){
                 if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();setSlashIndex(i=>(i+(e.key==="ArrowDown"?1:slashItems.length-1))%slashItems.length);return;}
                 if(e.key==="Enter"||e.key==="Tab"){e.preventDefault();chooseSlash(slashItems[slashIndex%slashItems.length].name);return;}
                 if(e.key==="Escape"){setSlashDismissed(true);return;}
               }
             }} onChange={(e) => {setText(e.target.value);setSlashIndex(0);setSlashDismissed(false);}} placeholder={artMode ? "Ex.: Confira se a arte corresponde à REF, à faca e ao gabarito. Aponte erros e diga se pode liberar." : "Ex.: Quais contas a receber da Grendene aparecem na última fotografia?"} rows={3} disabled={busy || switching} />
-              <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
-                {listening ? <span aria-hidden="true">■</span> : <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>}
-              </button>
             </div>
             </div>
             {listening && <div role="status">Gravando… toque no microfone para parar.</div>}
@@ -1105,9 +1118,17 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             {error && <div role="alert" className="error-text">{error}</div>}
             {outputMode && <div className="output-mode-chip">✦ {outputMode==="pdf"?"Gerar PDF":"Gerar imagem"} <button type="button" onClick={()=>setOutputMode("")} aria-label="Remover comando">×</button></div>}
             <div className="composer-actions">
-              <ChatCreateMenu onAttach={()=>fileRef.current?.click()} artMode={artMode} onSelect={setOutputMode} disabled={busy||switching} latest={[...messages].reverse().find(m=>m.role==="assistant")?.content||""} />
+              <ChatCreateMenu onAttach={()=>fileRef.current?.click()} artMode={artMode} onSelect={setOutputMode} onCommand={name=>{setSlash(name);if(name==="pdf")setOutputMode("pdf");}} disabled={busy||switching} latest={[...messages].reverse().find(m=>m.role==="assistant")?.content||""} />
               <input id="arthur-attachment" ref={fileRef} type="file" accept={artMode ? "image/png,image/jpeg,image/webp,application/pdf" : "image/png,image/jpeg,image/webp,application/pdf,.txt,.md,.csv,.docx,.xlsx,.zip"} multiple onChange={selectFile} disabled={busy || switching} />
-              <button type="button" className="send-button" onClick={()=>void send()} disabled={preparingFiles || busy || switching || listening || transcribing || micStarting || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
+              <span className="composer-spacer"/>
+              <ChatModelPicker currentModel={[...messages].reverse().find(m=>m.role==="assistant"&&m.modelUsed)?.modelUsed} value={modelChoice} onChange={changeModel} disabled={busy||switching}/>
+              <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
+                {listening ? <span aria-hidden="true">■</span> : <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>}
+              </button>
+              <button type="button" className={"send-button "+(busy?"stop-button":"")} aria-label={busy?"Parar e editar":"Enviar mensagem"} title={busy?"Parar e editar":"Enviar mensagem"} onClick={()=>busy?void stopAndEdit():void send()} disabled={busy?!activeJob:preparingFiles||switching||listening||transcribing||micStarting||(!text.trim()&&!files.length)}>
+                {busy?<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"/></svg>:<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>}
+              </button>
+            </div>
             </div>
             <div className="footer-note">Até 10 arquivos de 15 MB cada · Enter cria um parágrafo · Ctrl/⌘ + Enter envia</div>
           </div>
@@ -1115,6 +1136,9 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         </section>
       </div>
       <style jsx>{`
+        @media(min-width:761px){.agent-layout{transition:grid-template-columns .25s ease,gap .25s ease}.agent-layout.folders-collapsed{grid-template-columns:0 minmax(0,1fr);gap:0}.folders-collapsed .chat-sidebar{visibility:hidden;pointer-events:none;padding:0;border-width:0;overflow:hidden;transition:visibility 0s .25s}.chat-sidebar{transition:padding .25s ease,visibility 0s}}
+        .desktop-chat-context{display:flex;align-items:center;gap:8px}
+        @media(prefers-reduced-motion:reduce){.agent-layout{transition:none!important}}
         .agent-layout{height:calc(100vh - 146px);min-height:540px;display:grid;grid-template-columns:252px minmax(0,1fr);gap:12px;color:#ececf1}
         .chat-sidebar,.chat-panel{min-height:0;border:1px solid #282a31;border-radius:14px;background:#111318;overflow:hidden}
         .saved-responses-button{border:0;background:transparent;color:inherit;text-align:left;padding:8px 10px;cursor:pointer;font:inherit;font-size:12px;margin-bottom:5px}
@@ -1184,6 +1208,19 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         @media(prefers-reduced-motion:reduce){.spinner,.step-pulse{animation:none}}
         .audio-fallback{display:inline-flex;position:relative;cursor:pointer;text-decoration:underline;font-size:12px;padding:6px}.audio-fallback input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
         .voice-input{position:relative}.voice-input textarea{box-sizing:border-box;padding-right:48px!important}.voice-button{position:absolute;right:9px;bottom:10px;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:#989aa5;cursor:pointer}.voice-button:hover{background:#30323a;color:#fff}.voice-button.recording{background:#b83a49;color:white}.voice-button:disabled{opacity:.5;cursor:wait}:global(html[data-theme="light"]) .voice-button{color:#535761}
+        .composer-box{border:1px solid #41434c;border-radius:22px;background:#202127;padding:10px 12px 9px;box-shadow:0 2px 8px #0002}
+        .composer-box:focus-within{border-color:#646875}
+        .composer-box .voice-input textarea{background:transparent!important;border:0!important;box-shadow:none!important;padding:5px 5px 8px!important;min-height:48px;max-height:28vh;resize:vertical;font-size:15px;line-height:1.5;color:inherit;width:100%;box-sizing:border-box}
+        .composer-box .composer-actions{display:flex;align-items:center;gap:7px;margin:0}
+        .composer-box .composer-spacer{flex:1;min-width:0}
+        .composer-box .voice-button{position:static!important;display:grid!important;place-items:center;width:36px;height:36px;background:transparent;color:#a5a7b1;flex:none}
+        .composer-box .voice-button.recording{background:#b83a49;color:white}
+        .composer-box .send-button{display:grid;place-items:center;width:36px;height:36px;flex:none;margin:0;padding:0;border-radius:50%;background:#326bd6;color:white}
+        .composer-box .send-button:disabled{opacity:.55;cursor:default}
+        .composer-box .stop-button{background:#373b45;color:white}
+        :global(html[data-theme="light"]) .composer-box{background:#fff;border-color:#d9dce3;color:#24262c;box-shadow:0 2px 7px #0000000b}
+        :global(html[data-theme="light"]) .composer-box .stop-button{background:#353943;color:white}
+        @media(max-width:760px){.composer-box{padding:8px 9px 7px;border-radius:19px}.composer-box .composer-actions{gap:4px}.composer-box .voice-input textarea{font-size:16px!important}.composer-box .send-button{width:36px;height:36px}.footer-note{display:none}}
         .composer{border-top:1px solid #24252c;padding:13px clamp(14px,2vw,24px) 12px;background:#111318}
         textarea{width:100%;min-height:64px;resize:vertical;background:#1b1c22;color:#ededf0;border:1px solid #34363e;border-radius:16px;padding:14px 16px;font:inherit;font-size:13.5px;line-height:1.55;outline:none;transition:border-color .15s,box-shadow .15s}
         textarea:focus{border-color:#666874;box-shadow:0 0 0 2px #ffffff0b}
@@ -1368,6 +1405,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
     </Shell>
   );
 }
+
 
 
 

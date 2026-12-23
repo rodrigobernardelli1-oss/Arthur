@@ -2,6 +2,7 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import {supabase} from "../lib/supabase";
 import SupportMessage from "./SupportMessage";
+import SupportAttachments from "./SupportAttachments";
 const stamp=d=>d?new Date(d).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"";
 async function api(action,body={}){
  const {data}=await supabase.auth.getSession();
@@ -112,6 +113,12 @@ export default function SupportChat(){
   setBusy(true);setError("");
   try{await api("resolve",{thread,id,status});await reload(thread,true);}catch(e){setError(e.message);}finally{setBusy(false);}
  }
+ const getPreview=useCallback(async f=>(await api("download",{thread,path:f.path})).url,[thread]);
+ function stageFiles(incoming){
+  if(busy||!incoming.length)return;
+  if(incoming.some(f=>f.size>15*1024*1024)||files.length+incoming.length>10){setError("Até 10 arquivos de 15 MB.");return;}
+  setError("");setFiles(old=>[...old,...incoming].slice(0,10));
+ }
  async function download(f){
   try{const r=await api("download",{thread,path:f.path});const a=document.createElement("a");a.href=r.url;a.target="_blank";a.rel="noreferrer";a.click();}
   catch(e){setError(e.message);}
@@ -140,16 +147,16 @@ export default function SupportChat(){
    <div className="support-messages" ref={list}>
     {!thread&&<p>Selecione uma conversa para responder.</p>}
     {onlyFavorites&&!favorites.length&&<p>Nenhuma mensagem favorita nesta conversa.</p>}
-    {messages.filter(m=>!onlyFavorites||favorites.includes(m.id)).map(m=><SupportMessage key={m.id} message={m} mine={m.origem===(staff?"suporte":"usuario")} favorite={favorites.includes(m.id)} quoted={messages.find(x=>x.id===m.resposta_a)} onReply={replyMessage} onFavorite={(id,v)=>void favoriteMessage(id,v)} onDownload={f=>void download(f)}>
+    {messages.filter(m=>!onlyFavorites||favorites.includes(m.id)).map(m=><SupportMessage key={m.id} message={m} mine={m.origem===(staff?"suporte":"usuario")} favorite={favorites.includes(m.id)} quoted={messages.find(x=>x.id===m.resposta_a)} onReply={replyMessage} onFavorite={(id,v)=>void favoriteMessage(id,v)} getPreview={getPreview} onDownload={f=>void download(f)}>
      {staff&&m.tipo==="melhoria"&&m.situacao==="aberta"&&<div><button disabled={busy} onClick={()=>void resolve(m.id,"feita")}>✓ Marcar como feito</button> <button disabled={busy} onClick={()=>void resolve(m.id,"aprovada")}>Aprovar</button></div>}
     </SupportMessage>)}
    </div></>}
    {!history&&thread&&<footer>
     {!staff&&<select value={kind} onChange={e=>setKind(e.target.value)}><option value="mensagem">Mensagem</option><option value="melhoria">🛠 Solicitar melhoria</option></select>}
     {reply&&<div className="support-reply-preview"><span>↩ Respondendo a {reply.texto||"📎 Anexo"}</span><button type="button" onClick={()=>setReply(null)} aria-label="Cancelar resposta">×</button></div>}
-    <textarea ref={composer} value={text} onChange={e=>{setText(e.target.value);typing.current=Date.now();if(typing.current-lastTyping.current>2500){lastTyping.current=typing.current;void api("presence",{typing:true}).catch(()=>{});}}} placeholder={kind==="melhoria"?"Descreva o ajuste desejado…":"Escreva uma mensagem…"} rows={2}/>
-    {!!files.length&&<div>{files.map((f,i)=><button key={i} onClick={()=>setFiles(old=>old.filter((_,n)=>n!==i))}>× {f.name}</button>)}</div>}
-    <div><input ref={input} type="file" multiple hidden onChange={e=>{const f=Array.from(e.target.files||[]);e.target.value="";if(f.some(x=>x.size>15*1024*1024)||files.length+f.length>10){setError("Até 10 arquivos de 15 MB.");return;}setError("");setFiles(old=>[...old,...f]);}}/>
+    <textarea ref={composer} value={text} onPaste={e=>{const pasted=Array.from(e.clipboardData?.files||[]);if(pasted.length){e.preventDefault();stageFiles(pasted);}}} onChange={e=>{setText(e.target.value);typing.current=Date.now();if(typing.current-lastTyping.current>2500){lastTyping.current=typing.current;void api("presence",{typing:true}).catch(()=>{});}}} placeholder={kind==="melhoria"?"Descreva o ajuste desejado…":"Escreva uma mensagem…"} rows={2}/>
+    <SupportAttachments files={files} onRemove={i=>setFiles(old=>old.filter((_,n)=>n!==i))}/>
+    <div><input ref={input} type="file" multiple hidden onChange={e=>{const f=Array.from(e.target.files||[]);e.target.value="";stageFiles(f);}}/>
     <button type="button" disabled={busy} onClick={()=>input.current?.click()}>📎 Anexar</button> <button type="button" disabled={busy||(!text.trim()&&!files.length)} onClick={()=>void send()}>{busy?"Enviando…":"Enviar"}</button></div>
    </footer>}
    {error&&<p className="support-error" role="alert">{error}</p>}
@@ -184,3 +191,4 @@ export default function SupportChat(){
   `}</style>
  </>;
 }
+

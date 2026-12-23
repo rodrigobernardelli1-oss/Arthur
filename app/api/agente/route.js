@@ -1,3 +1,4 @@
+import {selectedChatModel} from "../../../lib/chat-models-server.js";
 import {isSimpleGreeting,quickGreeting} from "../../../lib/fast-chat.js";
 import {parseSlash,scanTerms} from "../../../lib/slash-commands.js";
 import {searchSavedBackups} from "../../../lib/search-backups.js";
@@ -336,6 +337,7 @@ async function handleAgent(request, internalProgress = () => {}) {
     if (authError || !authData?.user) return json(401, { error: "Sessão inválida ou expirada. Entre novamente no Arthur." });
 
     const body = await request.json();
+    const preferredModel=selectedChatModel(body.modelChoice);
     let message = typeof body.message === "string" ? body.message.trim() : "";
     if (body.messageStoragePath) {
       const path=String(body.messageStoragePath);
@@ -423,10 +425,11 @@ async function handleAgent(request, internalProgress = () => {}) {
     const requestedModel = process.env.GEMINI_MODEL || (detailedRequest ? "gemini-3.8-flash" : "gemini-3.1-flash-lite");
     const profile = requestProfile(message, folder, Array.isArray(body.history) ? body.history : []);
     const maxResponseTokens = profile.comprehensive ? 12000 : detailedRequest ? 8000 : 2400;
-    const geminiModel = requestedModel.split("/").pop();
+    const geminiModel = preferredModel?.provider==="gemini"?preferredModel.model:requestedModel.split("/").pop();
+    let lastGeminiModel=geminiModel;
     const reasoningRequest=profile.comprehensive||attachments.length>0||/\b(relat[oó]rio|an[aá]lise|analisar|proje[cç][aã]o|comparar|concilia[cç][aã]o|planejamento)\b/i.test(message);
-    const openaiModel = reasoningRequest ? (process.env.OPENAI_MODEL || "gpt-4.1") : (process.env.OPENAI_FAST_MODEL || "gpt-4.1-mini");
-    const gatewayModel = process.env.AI_GATEWAY_MODEL || (detailedRequest || profile.comprehensive ? "openai/gpt-4.1" : "openai/gpt-4.1-mini");
+    const openaiModel = preferredModel?.provider==="openai"?preferredModel.model:reasoningRequest ? (process.env.OPENAI_MODEL || "gpt-4.1") : (process.env.OPENAI_FAST_MODEL || "gpt-4.1-mini");
+    const gatewayModel = preferredModel?.provider==="gateway"?preferredModel.model:process.env.AI_GATEWAY_MODEL || (detailedRequest || profile.comprehensive ? "openai/gpt-4.1" : "openai/gpt-4.1-mini");
     const declaration = {
       type: "function",
       name: "consultar_dados",
@@ -506,7 +509,7 @@ async function handleAgent(request, internalProgress = () => {}) {
       .filter((m) => ["user", "model", "assistant"].includes(m.role) && typeof m.content === "string")
       .map((m) => ({ role: m.role === "model" ? "assistant" : m.role, content: m.content.slice(0, 2000) })) : [];
 
-    if(!attachments.length && !slash.command && !body.outputMode && isSimpleGreeting(message)){
+    if(!preferredModel && !attachments.length && !slash.command && !body.outputMode && isSimpleGreeting(message)){
       const answer=await quickGreeting(message,history,openaiKeys,googleKeys,request.signal);
       if(answer)return json(200,{answer,historySaved:await saveTurn(answer,{skipArt:true})});
     }
@@ -1206,7 +1209,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
             catch { throw new Error("O Gemini respondeu com um formato inválido."); }
             if (response.ok) {
               const content = result.candidates?.[0]?.content;
-              if (content?.parts?.length) return content;
+              if (content?.parts?.length) {lastGeminiModel=selectedModel;return content;}
               lastError = new Error("O Gemini retornou uma resposta vazia.");
               break;
             }
@@ -1261,7 +1264,8 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
         ["Gemini", "gemini", googleKeys.length > 0, askGeminiDirect],
         ["Vercel AI Gateway", "gateway", Boolean(gatewayKey), askGateway]
       ].filter(([, name, enabled]) => enabled && !unavailableProviders.has(name));
-      if (activeProvider) providers.sort((a,b) => Number(b[1] === activeProvider) - Number(a[1] === activeProvider));
+      const firstProvider=activeProvider||preferredModel?.provider;
+      if (firstProvider) providers.sort((a,b) => Number(b[1] === firstProvider) - Number(a[1] === firstProvider));
       return await new Promise((resolve, reject) => {
         let next = 0, running = 0, settled = false, timer;
         const controllers = new Set(), errors = [];
@@ -1409,7 +1413,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
           return json(200, {answer:verified, historySaved:await saveTurn(verified), partial:true});
         }
         const historySaved = await saveTurn(answer);
-        return json(200, { answer, historySaved });
+        return json(200, { answer, historySaved, modelUsed:responseProvider==="gemini"?lastGeminiModel:responseProvider==="openai"?(result.model||openaiModel):gatewayModel });
       }
 
       onProgress("Conferindo os registros encontrados…");
@@ -1568,6 +1572,7 @@ export async function POST(request) {
     "X-Accel-Buffering": "no"
   } });
 }
+
 
 
 
