@@ -428,7 +428,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       });
     }
     window.addEventListener("arthur:pagamento-confirmado",confirmed);
-    return ()=>window.removeEventListener("arthur:pagamento-confirmado",confirmed);
+    window.addEventListener("arthur:acao-confirmada",confirmed);
+    return ()=>{
+      window.removeEventListener("arthur:pagamento-confirmado",confirmed);
+      window.removeEventListener("arthur:acao-confirmada",confirmed);
+    };
   },[]);
 
   const searchJumpDone=useRef(false);
@@ -1133,7 +1137,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
                 <div className="chat-find-content">{message.role==="assistant" && String(message.content||"").startsWith("**Backup · Backup diário")
                   ? <BackupMessage content={message.content}/>
                   : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(previousPrompts[index] || "")) : (()=>{const parsed=parseSlash(message.content);return parsed.command?<><CommandBadge name={parsed.command}/> {parsed.request}</>:(artworkFailure ? artworkDisplayContent(message.content) : message.content);})()}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
-                {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && !message.requestId.startsWith("boleto:") && !message.requestId.startsWith("acao:") && <AcaoContextual requestId={message.requestId} />}
+                {message.role === "assistant" && message.requestId && !message.requestId.startsWith("acao:") && <AcaoContextual requestId={message.requestId} />}
                 {message.role === "assistant" && message.pdf && <PdfReportAttachment file={message.pdf} />}
                 {message.role==="assistant" && parseSlash(previousPrompts[index]||"").command==="varredura" && <ScanDownload id={message.requestId} query={previousPrompts[index]||""} />}
                 {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
