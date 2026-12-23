@@ -1464,6 +1464,11 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
           if (!issue && args.acao === "criar_financeiro" && (!types.includes(d.tipo) || !d.descricao || !d.valor)) issue = "Informe tipo, descrição e valor.";
           if (args.acao === "criar_financeiro") d.status = "aberto";
 
+          const reportedPayment=reportedPaymentIntent(message,todaySaoPaulo()) || (attachments.length>0 &&
+            /\bcomprovante\s+(?:de\s+)?(?:pagamento|pix|transferencia|boleto)\b/i.test(normalizeAction(message)) &&
+            !/\b(?:agendamento|agendado|cancelado|estorno|nao)\b/i.test(normalizeAction(message)));
+          const reported=reportedPayment && ["baixar_financeiro","criar_financeiro"].includes(args.acao);
+
           if(reported){
             const statedDate=reportedPaymentDate(message,todaySaoPaulo());
             if(statedDate){d.data=statedDate;d.data_assumida=false;}
@@ -1518,10 +1523,6 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
               }
             }
           }
-          const reportedPayment=reportedPaymentIntent(message,todaySaoPaulo()) || (attachments.length>0 &&
-            /\bcomprovante\s+(?:de\s+)?(?:pagamento|pix|transferencia|boleto)\b/i.test(normalizeAction(message)) &&
-            !/\b(?:agendamento|agendado|cancelado|estorno|nao)\b/i.test(normalizeAction(message)));
-          const reported=reportedPayment && ["baixar_financeiro","criar_financeiro"].includes(args.acao);
           if(reported && args.acao==="criar_financeiro" && !issue){
             d.baixa_documentada={data:d.data||todaySaoPaulo(),banco:d.banco||"Não informado",
               data_assumida:!!d.data_assumida,fonte:"Pagamento informado na conversa"};
