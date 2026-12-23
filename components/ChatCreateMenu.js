@@ -6,7 +6,7 @@ function download(blob,name){
  const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.click();
  setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
-export default function ChatCreateMenu({latest="",disabled=false,onSelect}){
+export default function ChatCreateMenu({latest="",disabled=false,onSelect,onAttach,artMode=false}){
  const [menu,setMenu]=useState(false),[mode,setMode]=useState(""),[title,setTitle]=useState(""),[body,setBody]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[image,setImage]=useState("");
  const dialog=useRef(null);
  function open(kind){
@@ -25,7 +25,7 @@ export default function ChatCreateMenu({latest="",disabled=false,onSelect}){
  }
  return <div className="chat-create">
   <button type="button" className="create-plus" aria-label="Criar arquivo" aria-expanded={menu} disabled={disabled} onClick={()=>setMenu(!menu)}>＋</button>
-  {menu&&<div className="create-options"><button type="button" onClick={()=>open("pdf")}>▤ Gerar PDF</button><button type="button" onClick={()=>open("image")}>▧ Gerar imagem</button><button type="button" onClick={()=>{setMenu(false);window.dispatchEvent(new Event("arthur-support-improvement"));}}>🛠 Solicitar melhoria</button><button type="button" onClick={()=>setMenu(false)}>Fechar</button></div>}
+  {menu&&<div className="create-options"><button type="button" onClick={()=>{setMenu(false);onAttach?.();}}>📎 {artMode?"Anexar arte / referência":"Anexar arquivo"}</button>{!artMode&&<><button type="button" onClick={()=>open("pdf")}>▤ Gerar PDF</button><button type="button" onClick={()=>open("image")}>▧ Gerar imagem</button><button type="button" onClick={()=>{setMenu(false);window.dispatchEvent(new Event("arthur-support-improvement"));}}>🛠 Solicitar melhoria</button></>}<button type="button" onClick={()=>setMenu(false)}>Fechar</button></div>}
   <dialog ref={dialog} className="create-dialog" onClose={()=>{setMode("");setImage("");}}>
    <h3>{mode==="pdf"?"Gerar PDF":"Gerar imagem"}</h3>
    {mode==="pdf"&&<label>Título<input value={title} onChange={e=>setTitle(e.target.value)}/></label>}
@@ -43,3 +43,4 @@ export default function ChatCreateMenu({latest="",disabled=false,onSelect}){
   `}</style>
  </div>;
 }
+
