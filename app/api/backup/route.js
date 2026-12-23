@@ -8,7 +8,12 @@ export async function GET(request){
  try{
   const ctx=await owner(request);if(!ctx)return json({error:"Entre novamente no Arthur."},401);
   const storage=ctx.admin.storage.from(BUCKET),base=prefix(ctx.id);
-  const id=new URL(request.url).searchParams.get("id");
+  const params=new URL(request.url).searchParams;
+  if(params.has("status")){
+   const {data,error}=await ctx.db.from("arthur_backup_config").select("auditoria_iniciada_em").eq("id",true).single();
+   return json({conta:ctx.id,agendado:process.env.ARTHUR_BACKUP_USER_ID===ctx.id && Boolean(process.env.CRON_SECRET),auditoria:!error&&Boolean(data?.auditoria_iniciada_em)});
+  }
+  const id=params.get("id");
   if(id){
    if(!idPattern.test(id))return json({error:"Backup inválido."},400);
    const {data,error}=await storage.createSignedUrl(base+id+".zip",120,{download:"Arthur-Backup-"+id+".zip"});
