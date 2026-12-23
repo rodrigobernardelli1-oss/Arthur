@@ -8,6 +8,7 @@ const dateLabel=s=>s?s.split("-").reverse().join("/"):"";
 const stamp=s=>s?new Intl.DateTimeFormat("pt-BR",{timeZone:"America/Sao_Paulo",dateStyle:"short",timeStyle:"short"}).format(new Date(s)):"";
 const modes=[["geral","Backup geral","Chats e banco de dados"],["chats","Somente chats","Mensagens enviadas e respostas"],["banco","Somente banco","Registros e alterações dos módulos"]];
 export default function BackupPage(){
+ const [setup,setSetup]=useState(null);
  const [day,setDay]=useState(""),[mode,setMode]=useState("geral"),[items,setItems]=useState([]),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[error,setError]=useState("");
  async function headers(){
   const {data}=await supabase.auth.getSession();
@@ -19,7 +20,10 @@ export default function BackupPage(){
   const j=await r.json();if(!r.ok)throw new Error(j.error||"Falha ao listar backups.");
   setItems(j.backups||[]);
  }
- useEffect(()=>{setDay(today());refresh().catch(e=>setError(e.message));},[]);
+ useEffect(()=>{
+  setDay(today());refresh().catch(e=>setError(e.message));
+  (async()=>{try{const r=await fetch("/api/backup?status=1",{headers:await headers(),cache:"no-store"});if(r.ok)setSetup(await r.json());}catch{}})();
+ },[]);
  async function generate(e){
   e.preventDefault();if(busy)return;
   setBusy(true);setError("");setNotice("");
@@ -50,7 +54,10 @@ export default function BackupPage(){
     <button className={styles.primary} disabled={busy||!day}>{busy?"Gerando arquivos…":"Gerar e salvar backup"}</button>
     {notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className={styles.error}>{error}</p>}
    </form>
-   <div className={styles.card}><h3>Backup automático geral</h3><p>Agendamento previsto para 23h59, horário de Brasília, com fechamento à meia-noite. O servidor precisa estar configurado para a conta autorizada.</p></div>
+   <div className={styles.card}><h3>Backup automático geral</h3><p>Agendamento previsto para 23h59, horário de Brasília, com fechamento à meia-noite.</p>
+    {setup&&<><p>{setup.agendado?"✅ Conta configurada para o agendamento.":"⚠️ Configure ARTHUR_BACKUP_USER_ID na Vercel com o ID desta conta e verifique CRON_SECRET."}</p>
+    {!setup.agendado&&<button type="button" onClick={()=>navigator.clipboard?.writeText(setup.conta)}>Copiar ID da conta</button>}
+    {!setup.auditoria&&<p>⚠️ Aplique a migração 07_arthur_backup.sql no Supabase para registrar alterações e exclusões.</p>}</>}</div>
    <div className={styles.card}><h3>Backups salvos</h3>
     {!items.length?<p>Nenhum backup encontrado.</p>:items.map(b=><article key={b.id} className={styles.item}>
      <div><strong>{b.automatico?"Backup automático geral":"Backup manual"} · {dateLabel(b.data)}</strong>
