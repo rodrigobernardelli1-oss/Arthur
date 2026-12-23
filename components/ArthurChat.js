@@ -6,7 +6,7 @@ import ScanDownload from "./ScanDownload";
 import {SlashPicker,CommandBadge} from "./SlashPicker";
 import {COMMANDS,parseSlash} from "../lib/slash-commands";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Shell from "./Shell";
 import BuscarArthur from "./BuscarArthur";
 import {BUSCA_PASTA} from "../lib/busca-arthur";
@@ -331,7 +331,10 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [messages, setMessages] = useState([]);
   const [visibleCount,setVisibleCount]=useState(60);
   const [findOpen,setFindOpen]=useState(false);
-  useEffect(()=>{if(findOpen)setVisibleCount(Math.max(60,messages.length));},[findOpen,messages.length]);
+  const [findTarget,setFindTarget]=useState(null);
+  const previousPrompts=useMemo(()=>{let previous="";return messages.map(m=>{const p=previous;if(m.role==="user")previous=m.content||"";return p;});},[messages]);
+  const renderStart=findTarget!==null ? Math.max(0,findTarget-35) : Math.max(0,messages.length-visibleCount);
+  const renderEnd=findTarget!==null ? Math.min(messages.length,findTarget+36) : messages.length;
   const previousScroll=useRef(null);
   const [responseMeta, setResponseMeta] = useState({});
   const [responseUserId, setResponseUserId] = useState("");
@@ -526,7 +529,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     } finally { if (mountedRef.current) setMicStarting(false); }
   }
   const scrollRef = useRef(null);
-  useEffect(()=>{setVisibleCount(60);previousScroll.current=null;},[conversationId]);
+  useEffect(()=>{setVisibleCount(60);setFindTarget(null);previousScroll.current=null;},[conversationId]);
   useLayoutEffect(()=>{
     if(previousScroll.current!==null && scrollRef.current){
       scrollRef.current.scrollTop=scrollRef.current.scrollHeight-previousScroll.current;
@@ -663,7 +666,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       setMobileSidebarOpen(false); return true;
     }
     if ((busy && !activeJob) || switching) return false;
-    setFindOpen(false);
+    setFindOpen(false);setFindTarget(null);
     setSwitching(true); setError(""); setHistoryWarning("");
     try {
       await loadConversationMessages(id);
@@ -1065,30 +1068,32 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               {String(messages.find((m) => m.requestId === id)?.content || "Resposta fixada").replace(/[*#]/g, "").slice(0, 65)}
             </button>)}
           </div>}
-          {findOpen && selectedFolder!==BUSCA_PASTA && <ChatFind containerRef={scrollRef} revision={messages} renderCount={visibleCount} onClose={()=>setFindOpen(false)}/>}
+          {findOpen && selectedFolder!==BUSCA_PASTA && <ChatFind containerRef={scrollRef} messages={messages} renderStart={renderStart} renderEnd={renderEnd} onTarget={setFindTarget} onClose={()=>setFindOpen(false)}/>}
           <div ref={scrollRef} aria-live="polite" className="message-list">
             {!artMode && !messages.length && <div className="mobile-empty-state"><div className="empty-mark">A</div><strong>Arthur 3.0</strong><span>Escolha por onde quer começar</span><div className="empty-actions"><button type="button" onClick={() => setMobileModulePickerOpen(true)}>Escolher módulo</button><button type="button" onClick={() => createConversation()}>＋ Novo chat</button></div></div>}
-            {messages.length>visibleCount&&<button type="button" className="older-messages" onClick={showOlder}>Carregar mensagens anteriores · {messages.length-visibleCount}</button>}
-            {messages.slice(-visibleCount).map((message, localIndex) => {
-              const index=Math.max(0,messages.length-visibleCount)+localIndex;
+            {!findOpen && findTarget===null && messages.length>visibleCount&&<button type="button" className="older-messages" onClick={showOlder}>Carregar mensagens anteriores · {messages.length-visibleCount}</button>}
+            {!findOpen && findTarget!==null && renderStart>0 && <button type="button" className="older-messages" onClick={()=>setFindTarget(Math.max(0,renderStart-1))}>Mensagens anteriores</button>}
+            {messages.slice(renderStart,renderEnd).map((message, localIndex) => {
+              const index=renderStart+localIndex;
               const artworkFailure = artMode && message.role === "assistant" && index > 0 && isArtworkProviderError(message.content);
               const artworkResult = artMode && message.role === "assistant" && index > 0 && !artworkFailure;
-              return <div id={message.id!=null?"mensagem-"+message.id:message.role === "assistant" && message.requestId ? "response-" + message.requestId : undefined} key={`${conversationId}-${index}`} className={`message-entry ${message.role==="user"?"user-entry":"assistant-entry"}`}>
+              return <div data-message-index={index} id={message.id!=null?"mensagem-"+message.id:message.role === "assistant" && message.requestId ? "response-" + message.requestId : undefined} key={`${conversationId}-${index}`} className={`message-entry ${message.role==="user"?"user-entry":"assistant-entry"}`}>
                 <MessageTime value={message.timestamp} />
                 <div className={`bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"} ${artworkResult ? "art-report" : ""} ${artworkFailure ? "art-failure" : ""}`}>
                 {message.role === "assistant" && <ResponseThinking meta={{...(responseMeta[message.requestId] || {}),...(message.seconds!=null?{seconds:message.seconds}:{})}} />}
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
-                <div className="chat-find-content">{message.role==="assistant" && message.content.startsWith("**Backup · Backup diário")
+                <div className="chat-find-content">{message.role==="assistant" && String(message.content||"").startsWith("**Backup · Backup diário")
                   ? <BackupMessage content={message.content}/>
-                  : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (()=>{const parsed=parseSlash(message.content);return parsed.command?<><CommandBadge name={parsed.command}/> {parsed.request}</>:(artworkFailure ? artworkDisplayContent(message.content) : message.content);})()}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
+                  : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(previousPrompts[index] || "")) : (()=>{const parsed=parseSlash(message.content);return parsed.command?<><CommandBadge name={parsed.command}/> {parsed.request}</>:(artworkFailure ? artworkDisplayContent(message.content) : message.content);})()}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
                 {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && !message.requestId.startsWith("boleto:") && <AcaoContextual requestId={message.requestId} />}
                 {message.role === "assistant" && message.pdf && <PdfReportAttachment file={message.pdf} />}
-                {message.role==="assistant" && parseSlash(messages.slice(0,index).reverse().find(m=>m.role==="user")?.content||"").command==="varredura" && <ScanDownload id={message.requestId} query={messages.slice(0,index).reverse().find(m=>m.role==="user")?.content||""} />}
+                {message.role==="assistant" && parseSlash(previousPrompts[index]||"").command==="varredura" && <ScanDownload id={message.requestId} query={previousPrompts[index]||""} />}
                 {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
               </div>
               </div>;
             })}
+            {!findOpen && findTarget!==null && renderEnd<messages.length && <button type="button" className="older-messages" onClick={()=>setFindTarget(renderEnd+35)}>Mensagens mais recentes</button>}
             {(busy || switching) && <div className={`working ${progressOpen ? "expanded" : ""}`} aria-live="polite">
               <span className="spinner" />
               <div className="working-content">
