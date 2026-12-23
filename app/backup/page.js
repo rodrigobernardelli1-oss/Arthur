@@ -56,6 +56,7 @@ export default function BackupPage(){
    </form>
    <div className={styles.card}><h3>Backup automático geral</h3><p>Agendamento previsto para 23h59, horário de Brasília, com fechamento à meia-noite.</p>
     {setup&&<><p>{setup.agendado?"✅ Conta configurada para o agendamento.":"⚠️ Configure ARTHUR_BACKUP_USER_ID na Vercel com o ID desta conta e verifique CRON_SECRET."}</p>
+    {!setup.agendado&&<p>ID da conta <code>{setup.conta}</code></p>}
     {!setup.agendado&&<button type="button" onClick={()=>navigator.clipboard?.writeText(setup.conta)}>Copiar ID da conta</button>}
     {!setup.auditoria&&<p>⚠️ Aplique a migração 07_arthur_backup.sql no Supabase para registrar alterações e exclusões.</p>}</>}</div>
    <div className={styles.card}><h3>Backups salvos</h3>
