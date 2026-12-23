@@ -66,11 +66,12 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
     <strong>{item.dados?.baixa_documentada ? "Registrar e dar baixa no financeiro" : labels[item.acao] || "Ação"}</strong>
     <dl style={{margin:"8px 0"}}>{Object.entries(item.dados||{}).filter(([k,v])=>fields[k] && v!=="" && v!=null).map(([k,v])=>
       <div key={k} style={{display:"flex",gap:8,flexWrap:"wrap"}}><dt style={{opacity:.75}}>{fields[k]}</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{k==="status" && item.dados?.baixa_documentada ? "Pago após confirmação" : display(k,v)}</dd></div>)}</dl>
+    {item.dados?.anexos?.length>0 && <p>Anexos · {item.dados.anexos.map(a=>a.nome).join(", ")}</p>}
     {item.dados?.baixa_documentada && <p>Pagamento em {display("data",item.dados.baixa_documentada.data)} · {item.dados.baixa_documentada.banco}</p>}
     {item.status==="pendente" ? <>
       <p>{item.dados?.baixa_documentada ? "Confirmar a criação do título e a baixa com os dados acima?" : ["excluir_financeiro","excluir_setor"].includes(item.acao) ? "Deseja confirmar esta exclusão?" : "Deseja integrar esta alteração ao banco?"}</p>
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-        <button type="button" style={{...button,background:"#2563eb",color:"white"}} disabled={!!busy} onClick={()=>decide(item.id,true)}>{busy===item.id?"Aguarde…" :["excluir_financeiro","excluir_setor"].includes(item.acao)?"Excluir":compact?"Lançar":item.dados?.baixa_documentada?"Registrar e dar baixa":"Confirmar alteração"}</button>
+        <button type="button" style={{...button,background:"#2563eb",color:"white"}} disabled={!!busy} onClick={()=>decide(item.id,true)}>{busy===item.id?"Aguarde…" :["excluir_financeiro","excluir_setor"].includes(item.acao)?"Excluir":item.dados?.baixa_documentada?"Registrar e dar baixa":item.acao==="baixar_financeiro"?"Confirmar baixa":"Confirmar alteração"}</button>
         <button type="button" style={button} disabled={!!busy} onClick={()=>decide(item.id,false)}>{compact?"Não":"Não integrar"}</button>
       </div>
     </> : <div role="status">{item.status==="confirmada" ? (
@@ -114,9 +115,15 @@ export function AcaoContextual({requestId}) {
   const anchor=useRef(null);
   useEffect(()=>{
     let live=true;setItems([]);setDone("");setOpen(false);
-    if(requestId) supabase.from("arthur_acoes_pendentes").select("id,acao,status,dados")
-      .eq("request_id",requestId).order("criado_em").then(({data,error})=>{if(live&&!error)setItems(data||[]);});
-    return ()=>{live=false;};
+    async function refresh(){
+      if(!requestId)return;
+      const {data,error}=await supabase.from("arthur_acoes_pendentes").select("id,acao,status,dados")
+        .eq("request_id",requestId).order("criado_em");
+      if(live&&!error)setItems(data||[]);
+    }
+    refresh();
+    window.addEventListener("focus",refresh);
+    return ()=>{live=false;window.removeEventListener("focus",refresh);};
   },[requestId]);
   useEffect(()=>{
     if(!open)return;
@@ -131,7 +138,7 @@ export function AcaoContextual({requestId}) {
   return <div ref={anchor} className="context-action">
     {done ? <span role="status">{done==="confirmada"?"Alteração confirmada no banco.":"Proposta cancelada."}</span> :
       <button type="button" className="context-action-link" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
-        {deletion?"Revisar exclusão no banco de dados":"Lançar informação no banco de dados"}
+        {deletion?"Revisar exclusão no banco de dados":pending.some(i=>i.acao==="baixar_financeiro"||i.dados?.baixa_documentada)?"Confirmar pagamento no banco de dados":"Lançar informação no banco de dados"}
       </button>}
     {open && <section className="context-action-balloon" role="dialog" aria-label="Confirmar alteração no banco">
       <div className="context-action-heading"><strong>{deletion?"Confirmar exclusão?":"Confirmar lançamento?"}</strong>
