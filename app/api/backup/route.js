@@ -11,7 +11,7 @@ export async function GET(request){
   const params=new URL(request.url).searchParams;
   if(params.has("status")){
    const {data,error}=await ctx.db.from("arthur_backup_config").select("auditoria_iniciada_em").eq("id",true).single();
-   return json({conta:ctx.id,agendado:process.env.ARTHUR_BACKUP_USER_ID===ctx.id && Boolean(process.env.CRON_SECRET),auditoria:!error&&Boolean(data?.auditoria_iniciada_em)});
+   return json({conta:ctx.id,agendado:process.env.ARTHUR_BACKUP_USER_ID===ctx.id && Boolean(process.env.CRON_SECRET),contaConfigurada:process.env.ARTHUR_BACKUP_USER_ID===ctx.id,cronConfigurado:Boolean(process.env.CRON_SECRET),auditoriaDesde:data?.auditoria_iniciada_em||null,auditoria:!error&&Boolean(data?.auditoria_iniciada_em)});
   }
   const id=params.get("id");
   if(id){
