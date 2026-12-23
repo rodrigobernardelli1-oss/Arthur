@@ -428,7 +428,11 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       });
     }
     window.addEventListener("arthur:pagamento-confirmado",confirmed);
-    return ()=>window.removeEventListener("arthur:pagamento-confirmado",confirmed);
+    window.addEventListener("arthur:acao-confirmada",confirmed);
+    return ()=>{
+      window.removeEventListener("arthur:pagamento-confirmado",confirmed);
+      window.removeEventListener("arthur:acao-confirmada",confirmed);
+    };
   },[]);
 
   const searchJumpDone=useRef(false);
