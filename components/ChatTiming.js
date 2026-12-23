@@ -38,17 +38,14 @@ export function ThinkingStage({label}){
       .stage-icon{width:16px;height:16px;display:grid;place-items:center;flex:none;color:#99aac1}
       svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}
       .stage-label{font-size:11.5px;line-height:1.45;color:#92949f}
-      @supports (background-clip:text) or (-webkit-background-clip:text){
-        .stage-label{background:linear-gradient(100deg,#92949f 0%,#92949f 34%,#f3f6ff 49%,#92949f 64%,#92949f 100%);background-size:220% 100%;background-position:120% center;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 2.6s ease-in-out infinite}
-        :global(html[data-theme="light"]) .stage-label{background-image:linear-gradient(100deg,#646975 0%,#646975 34%,#234a83 49%,#646975 64%,#646975 100%)}
-      }
+      :global(html[data-theme="light"]) .stage-label{color:#52637a}
+      .stage-label{animation:fade 2.4s ease-in-out infinite}
       .search svg{animation:look 1.8s ease-in-out infinite}
       .scan-line{animation:scan 1.6s ease-in-out infinite}
       .save svg{animation:fade 1.8s ease-in-out infinite}
       .dots{display:flex;gap:2px;align-items:center}
       .dots i{width:3px;height:3px;border-radius:50%;background:currentColor;animation:fade 1.2s ease-in-out infinite}
       .dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
-      @keyframes shine{from{background-position:120% center}to{background-position:-100% center}}
       @keyframes appear{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:translateY(0)}}
       @keyframes look{0%,100%{transform:translateX(0)}50%{transform:translateX(1.5px)}}
       @keyframes scan{0%,100%{transform:translateY(0)}50%{transform:translateY(3px)}}
@@ -57,3 +54,4 @@ export function ThinkingStage({label}){
     `}</style>
   </div>;
 }
+
