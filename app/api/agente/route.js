@@ -513,6 +513,15 @@ async function handleAgent(request, internalProgress = () => {}) {
       .filter((m) => ["user", "model", "assistant"].includes(m.role) && typeof m.content === "string")
       .map((m) => ({ role: m.role === "model" ? "assistant" : m.role, content: m.content.slice(0, 2000) })) : [];
 
+    const normalizeAction = v => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+    // Consultas a um título específico usam a situação operacional diretamente.
+    // Evita varrer todo o histórico antes de responder a uma pergunta simples.
+    const statusQuestion=/\b(?:esta|estao|foi|ja|ainda|status|situacao|devendo|devo)\b/.test(normalizeAction(message));
+    if(!attachments.length && statusQuestion && !reportedPaymentIntent(message,todaySaoPaulo()) && !explicitActionRequest(message)){
+      const directStatus=await currentPaymentStatus(supabase,message,knowledgeTerms(message,history));
+      if(directStatus)return json(200,{answer:directStatus,historySaved:await saveTurn(directStatus)});
+    }
+
     // Relatórios financeiros com período explícito ou herdado são montados das linhas verificadas.
     const closingIntent=!attachments.length&&!slash.command?financialReportIntent(message,history,todaySaoPaulo(),folder):null;
     if(closingIntent){
@@ -836,7 +845,6 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
       const historySaved=await saveTurn(answer);
       return json(200,{answer,historySaved});
     }
-    const normalizeAction = v => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
     const rawAction = normalizeAction(message);
     if (!attachments.length && !reportedPaymentIntent(message,todaySaoPaulo()) && !explicitActionRequest(message)) {
       const currentStatus=(folder===FOLDERS[0] || /\b(?:pagamento|pago|quitado|paguei|devendo)\b/.test(normalizedMessage)) ? await currentPaymentStatus(supabase,message,lookupTerms) : null;
