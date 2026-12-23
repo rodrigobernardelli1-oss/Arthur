@@ -1,3 +1,4 @@
+import {readPdfPages,indexAttachment} from "../../../lib/attachment-knowledge.js";
 import { explicitActionRequest } from "../../../lib/shared-action-intent.js";
 import {productionListing} from "../../../lib/production-report.js";
 import {REPORT_STANDARD,approvedPattern} from "../../../lib/report-standards.js";
@@ -493,6 +494,26 @@ async function handleAgent(request, internalProgress = () => {}) {
         if (DOCUMENT_TYPES.includes(item.mimeType)) item.documentText = extractDocumentText(item.filename, item.mimeType, item.data);
       }
     } catch (error) { return json(400, { error: error.message || "Não consegui ler o documento." }); }
+    // O anexo original permanece no Storage. O texto fica pesquisável na base
+    // compartilhada para consultas posteriores, inclusive em outros chats.
+    for (const item of attachments) {
+      let pages = null;
+      if (item.mimeType === "application/pdf") {
+        try { pages = await readPdfPages(item.data); }
+        catch { item.indexWarning = "Não consegui extrair o texto deste PDF para a base de conhecimento."; }
+        if (pages?.some(p => p.text)) {
+          item.documentText = pages.map(p => "Página " + p.page + "\n" + p.text).join("\n\n");
+        } else if (pages) {
+          item.indexWarning = "Este PDF não tem texto legível para indexação. Pode ser necessário enviar uma versão com OCR.";
+        }
+      } else if (DOCUMENT_TYPES.includes(item.mimeType) && item.documentText) {
+        pages = [{page:1,text:item.documentText}];
+      }
+      if (pages?.some(p => p.text)) {
+        onProgress("Salvando o documento na base de conhecimento…");
+        await indexAttachment(supabase, folder, item, pages);
+      }
+    }
     const actualBytes = attachments.reduce((total, item) => total + (item.size || Math.ceil(item.data.length * 3 / 4)), 0);
     if (actualBytes > 150 * 1024 * 1024) return json(413, { error: "O conjunto de arquivos pode ter até 150 MB." });
     if (attachments.length && folder === "🎨 Conferência de Artes") onProgress("Separando arte final, gabarito e referências…");
@@ -730,6 +751,8 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
         userContent.push({ type: "input_image", image_url: "data:" + attachment.mimeType + ";base64," + attachment.data });
       } else if (DOCUMENT_TYPES.includes(attachment.mimeType)) {
         userContent.push({ type: "input_text", text: "Documento anexado: " + attachment.filename + "\n" + attachment.documentText });
+      } else if (attachment.mimeType === "application/pdf" && attachment.documentText && folder !== "🎨 Conferência de Artes") {
+        userContent.push({ type: "input_text", text: "PDF anexado: " + attachment.filename + "\n" + attachment.documentText });
       } else if (attachment.mimeType === "application/pdf") {
         userContent.push({ type: "input_file", filename: attachment.filename || "anexo.pdf", file_data: "data:application/pdf;base64," + attachment.data });
       }
@@ -737,7 +760,12 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
     const input = [...history, { role: "user", content: userContent }];
     const googleContents = [...history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }))];
     const googleUserParts = [{ text: message }];
-    for (const attachment of attachments) googleUserParts.push(DOCUMENT_TYPES.includes(attachment.mimeType) ? { text: "Documento anexado: " + attachment.filename + "\n" + attachment.documentText } : { inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
+    for (const attachment of attachments) googleUserParts.push(attachment.mimeType === "application/pdf" && attachment.documentText && folder !== "🎨 Conferência de Artes" ? {text:"PDF anexado: " + attachment.filename + "\n" + attachment.documentText} : DOCUMENT_TYPES.includes(attachment.mimeType) ? { text: "Documento anexado: " + attachment.filename + "\n" + attachment.documentText } : { inlineData: { mimeType: attachment.mimeType, data: attachment.data } });
+    const indexWarnings = attachments.filter(a => a.indexWarning).map(a => a.filename + ": " + a.indexWarning);
+    if (indexWarnings.length) {
+      userContent.push({type:"input_text",text:"Avisos de leitura: " + indexWarnings.join("\n") + " Informe esta limitação na resposta."});
+      googleUserParts.push({text:"Avisos de leitura: " + indexWarnings.join("\n") + " Informe esta limitação na resposta."});
+    }
     googleContents.push({ role: "user", parts: googleUserParts });
 
     async function saveTurn(answer, options = {}) {
@@ -749,13 +777,13 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
       const conversationTitle = String(body.conversationTitle || "").trim();
       const title = !conversationTitle || conversationTitle === "Nova conversa" ? message.slice(0, 72) : conversationTitle.slice(0, 100);
       const { error: conversationError } = await supabase.from("arthur_conversas").upsert({
-        id: conversationId, titulo: title, pasta: folder, atualizado_em: new Date().toISOString()
+        id: conversationId, usuario_id: authData.user.id, titulo: title, pasta: folder, atualizado_em: new Date().toISOString()
       }, { onConflict: "id" });
       if (conversationError) console.error("Conversa Arthur não salva:", conversationError.code, conversationError.message);
       onProgress("Salvando esta conversa…");
       const { error } = await supabase.from("arthur_mensagens").upsert([
-        { conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: message, anexo: attachments.length ? attachments.map((attachment) => ({ filename: attachment.filename, mimeType: attachment.mimeType, storagePath: attachment.storagePath || null, storageBucket: attachment.storageBucket })) : null },
-        { conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: answer }
+        { usuario_id: authData.user.id, conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: message, anexo: attachments.length ? attachments.map((attachment) => ({ filename: attachment.filename, mimeType: attachment.mimeType, storagePath: attachment.storagePath || null, storageBucket: attachment.storageBucket })) : null },
+        { usuario_id: authData.user.id, conversa_id: conversationId, request_id: requestId, papel: "assistant", conteudo: answer }
       ], { onConflict: "request_id,papel", ignoreDuplicates: true });
       if (error) console.error("Histórico Arthur não salvo:", error.code, error.message);
 
@@ -813,7 +841,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
     }
     // Listas de pagamentos usam as linhas verificadas, preservando relatos e baixas distintas.
     if (paymentHistory?.query.mode==="paid" && !/\b(?:analise|analisar|compare|comparar|por que|porque|diferenca|conciliacao|concilie|explique)\b/.test(normalizedMessage)) {
-      const answer=(paymentHistory.query.mode==="paid" ? renderPaymentReport(paymentHistory) : formatPaymentHistory(paymentHistory))+(paymentReconciliation?.saved?"\n\n✅ "+paymentReconciliation.saved+" baixa(s) vinculada(s) ao financeiro.":"")+
+      const answer=(paymentHistory.query.mode==="paid" ? formatPaymentHistory(paymentHistory) : formatPaymentHistory(paymentHistory))+(paymentReconciliation?.saved?"\n\n✅ "+paymentReconciliation.saved+" baixa(s) vinculada(s) ao financeiro.":"")+
         (paymentReconciliation?.pending?"\n\nHá relatos sem vínculo único confirmado. Confira os títulos antes de alterar.":"");
       return json(200,{answer,historySaved:await saveTurn(answer),partial:!paymentHistory.complete});
     }
@@ -1617,6 +1645,7 @@ export async function POST(request) {
     "X-Accel-Buffering": "no"
   } });
 }
+
 
 
 

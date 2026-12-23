@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import Shell from "./Shell";
 import BuscarArthur from "./BuscarArthur";
 import {BUSCA_PASTA} from "../lib/busca-arthur";
-import BoletoAcoes from "./BoletoAcoes";
 import {MessageTime,ThinkingClock,ThinkingStage} from "./ChatTiming";
 import {elapsedSeconds} from "../lib/chat-tempos";
 import { preLink } from "../lib/pre-lancamentos";
@@ -15,7 +14,6 @@ import AttachmentPreviews from "./AttachmentPreviews";
 import ChatCreateMenu from "./ChatCreateMenu";
 import { unzipSync } from "fflate";
 import ResponseControls, { ResponseThinking } from "./ResponseControls";
-import ModuleMessageAction from "./ModuleMessageAction";
 import { loadResponseMeta, saveResponseMeta } from "../lib/response-interface";
 import { supabase } from "../lib/supabase";
 import { formatAnswerPresentation } from "../lib/answer-presentation";
@@ -1041,11 +1039,9 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
                 <div>{message.role==="assistant" && message.content.startsWith("**Backup · Backup diário")
                   ? <BackupMessage content={message.content}/>
                   : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(messages.slice(0, index).reverse().find((item) => item.role === "user")?.content || "")) : (artworkFailure ? artworkDisplayContent(message.content) : message.content)}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
-                {message.boletoItems?.length>0 && <BoletoAcoes items={message.boletoItems}/>}
                 {message.role === "assistant" && message.requestId && !message.requestId.startsWith("financeiro-total") && !message.requestId.startsWith("chatgpt:") && !message.requestId.startsWith("boleto:") && <PropostasArthur requestId={message.requestId} />}
                 {message.role === "assistant" && message.pdf && <PdfReportAttachment file={message.pdf} />}
                 {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
-                {message.role==="assistant"&&message.content&&<ModuleMessageAction content={message.content} folder={conversations.find(c=>c.id===conversationId)?.pasta||selectedFolder}/>}
               </div>
               </div>;
             })}
@@ -1081,8 +1077,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             {error && <div role="alert" className="error-text">{error}</div>}
             {outputMode && <div className="output-mode-chip">✦ {outputMode==="pdf"?"Gerar PDF":"Gerar imagem"} <button type="button" onClick={()=>setOutputMode("")} aria-label="Remover comando">×</button></div>}
             <div className="composer-actions">
-              {!artMode && <ChatCreateMenu onSelect={setOutputMode} disabled={busy||switching} latest={[...messages].reverse().find(m=>m.role==="assistant")?.content||""} />}
-              <label className="attach-button" htmlFor="arthur-attachment">{artMode ? "＋ Anexar arte / referência" : "📎 Anexar arquivo"}</label>
+              <ChatCreateMenu onAttach={()=>fileRef.current?.click()} artMode={artMode} onSelect={setOutputMode} disabled={busy||switching} latest={[...messages].reverse().find(m=>m.role==="assistant")?.content||""} />
               <input id="arthur-attachment" ref={fileRef} type="file" accept={artMode ? "image/png,image/jpeg,image/webp,application/pdf" : "image/png,image/jpeg,image/webp,application/pdf,.txt,.md,.csv,.docx,.xlsx,.zip"} multiple onChange={selectFile} disabled={busy || switching} />
               <button type="button" className="send-button" onClick={()=>void send()} disabled={preparingFiles || busy || switching || listening || transcribing || micStarting || (!text.trim() && files.length === 0)}>{artMode ? "Gerar parecer" : "Enviar"}</button>
             </div>
@@ -1345,6 +1340,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
     </Shell>
   );
 }
+
 
 
 
