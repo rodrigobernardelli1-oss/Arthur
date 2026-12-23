@@ -814,6 +814,8 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
     // Operações simples continuam disponíveis mesmo quando os modelos estão indisponíveis.
     // O RPC valida permissões, duplicidade, versão e gravação em transação.
     async function stageAction(action, data, autoExecute) {
+      if(attachments.length && !data.anexos) data={...data,anexos:attachments.filter(a=>a.storagePath)
+        .map(a=>({nome:a.filename,bucket:a.storageBucket,caminho:a.storagePath}))};
       const id = stableUuid(authData.user.id + ":" + requestId + ":" + JSON.stringify([action,data]));
       const summary = [action,data.setor,data.descricao,data.referencia,data.valor,data.data,data.banco].filter(Boolean).join(" · ");
       const {error} = await supabase.from("arthur_acoes_pendentes").insert({
@@ -836,7 +838,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
     }
     const normalizeAction = v => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
     const rawAction = normalizeAction(message);
-    if (!attachments.length) {
+    if (!attachments.length && !reportedPaymentIntent(message,todaySaoPaulo()) && !explicitActionRequest(message)) {
       const currentStatus=(folder===FOLDERS[0] || /\b(?:pagamento|pago|quitado|paguei|devendo)\b/.test(normalizedMessage)) ? await currentPaymentStatus(supabase,message,lookupTerms) : null;
       if(currentStatus) return json(200,{answer:currentStatus,historySaved:await saveTurn(currentStatus)});
     }
@@ -919,6 +921,38 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
       }
     }
 
+    // Avisos de pagamento com comprovante e vencimento explícitos podem ser
+    // vinculados sem depender de uma interpretação livre do modelo.
+    if(attachments.length && reportedPaymentIntent(message,todaySaoPaulo())){
+      const norm=normalizeAction(message);
+      const dueMatch=norm.match(/(?:\s[-–]\s*|vencimento\s*[:=-]?\s*|vence\s*[:=-]?\s*)(\d{2})\/(\d{2})\/(\d{4})\b/);
+      const paidDate=reportedPaymentDate(message,todaySaoPaulo());
+      const subject=norm.replace(/^(?:eu\s+)?(?:ja\s+)?(?:paguei|quitei|pago|paga|pagou|pafuei|apgou)\s*/,"")
+        .replace(/\b(?:hoje|ontem|via|pix|no|na|pelo|pela|cressol|cresol|nubank|caixa|infinity|pj|pf)\b/g," ")
+        .replace(/(?:\s[-–]\s*|vencimento\s*[:=-]?\s*|vence\s*[:=-]?\s*)\d{2}\/\d{2}\/\d{4}\b/g," ")
+        .replace(/r\$\s*[\d.,]+/g," ").replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
+      if(dueMatch && paidDate && /^[a-z]{4,}(?: [a-z]{2,}){0,3}$/.test(subject)){
+        const due=dueMatch[3]+"-"+dueMatch[2]+"-"+dueMatch[1];
+        const variants=subject==="mycaty"||subject==="micaty" ? ["mycaty","micaty"] : [subject];
+        const filter=variants.flatMap(t=>["favorecido","descricao"].map(c=>c+".ilike.%"+escapeFilter(t)+"%")).join(",");
+        const {data:rows,error}=await supabase.from("financeiro_lancamentos")
+          .select("id,tipo,descricao,favorecido,documento,vencimento,valor,status,atualizado_em,data_movimento,conta_bancaria")
+          .eq("tipo","conta_pagar").eq("vencimento",due).or(filter).neq("status","cancelado").limit(20);
+        if(!error && rows?.length===1){
+          const row=rows[0];
+          if(row.status==="pago"){
+            const answer="✅ "+row.descricao+" já consta pago em "+(row.data_movimento||"").split("-").reverse().join("/")+". Nenhuma nova baixa foi criada.";
+            return json(200,{answer,historySaved:await saveTurn(answer)});
+          }
+          if(["aberto","confirmado"].includes(row.status)){
+            const bank=norm.match(/\b(cressol|cresol|nubank|infinity|caixa|mercado pago)\b(?:\s+(pj|pf))?/);
+            return prepareDirectAction("baixar_financeiro",{registro_id:String(row.id),descricao:row.descricao,
+              valor:Number(row.valor),data:paidDate,banco:bank?bank.slice(1).filter(Boolean).join(" ").toUpperCase():"Não informado",
+              versao:row.atualizado_em},"Encontrei o título correspondente. Confira a baixa e o comprovante antes de confirmar.");
+          }
+        }
+      }
+    }
     const paymentStart = /^(?:eu )?(?:paguei|quitei|recebi|pago|paga|pagou|pafuei|(?:ja )?(?:esta|estava) (?:pago|paga)|(?:ja )?(?:pago|paga))\b/;
     const previousUser = [...history].reverse().find(m=>m.role==="user")?.content || "";
     const paymentMessage = /[?]/.test(message) || /\b(?:nao|nunca|amanha|vou|irei|devo)\b/.test(rawAction) ? "" : paymentStart.test(rawAction) || /\b(?:pagou|apgou|quitou|pago|paga)$/.test(rawAction) ? message
@@ -1085,13 +1119,23 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
       return json(200, { answer, historySaved });
     }
 
+    // Uma intenção de alteração precisa de proposta persistida antes de oferecer confirmação.
+    // Consultas, hipóteses e arquivos enviados apenas para análise continuam em leitura.
+    const actionText=normalizeAction(message);
+    const receiptReported=attachments.length>0 &&
+      /\b(?:comprovante (?:de )?(?:pagamento|pix|transferencia)|paguei|quitei|pago|pagou|apgou)\b/.test(actionText) &&
+      !/[?]/.test(actionText) && !/\b(?:nao|vou|amanha|agendado|agendamento|estorno|verifique|confira|analise|analisar|se)\b/.test(actionText);
+    const needsProposal=explicitActionRequest(message) || reportedPaymentIntent(message,todaySaoPaulo()) ||
+      receiptReported || /^(?:por favor[, ]+)?(?:exclua|excluir|apague|apagar|remova|remover|cancele|cancelar)\b/.test(actionText);
+    let forceProposal=false, proposalStaged=false, proposalRetried=false;
+    const proposalToolChoice=()=>forceProposal ? {type:"function",name:"propor_acao"} : "auto";
     async function askGateway(context) {
       onProgress("Consultando o modelo de IA…");
       const response = await fetch("https://ai-gateway.vercel.sh/v1/responses", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${gatewayKey}` },
         signal: context.signal(Math.max(1000, Math.min(detailedRequest || profile.comprehensive ? 65000 : 20000, context.timeLeft()))),
-        body: JSON.stringify({ model: gatewayModel, instructions: systemInstruction, input, tools: [declaration, ...writeDeclarations], tool_choice: "auto", max_output_tokens: maxResponseTokens, store: false })
+        body: JSON.stringify({ model: gatewayModel, instructions: systemInstruction, input, tools: [declaration, ...writeDeclarations], tool_choice: proposalToolChoice(), max_output_tokens: maxResponseTokens, store: false })
       });
       const raw = await response.text();
       let result;
@@ -1121,7 +1165,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
                 instructions: systemInstruction,
                 input,
                 tools: [declaration, ...writeDeclarations],
-                tool_choice: "auto",
+                tool_choice: proposalToolChoice(),
                 max_output_tokens: maxResponseTokens,
                 store: false
               })
@@ -1195,6 +1239,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
                   systemInstruction: { parts: [{ text: systemInstruction }] },
                   contents: googleContents,
                   tools: [{ functionDeclarations }],
+                  ...(forceProposal ? {toolConfig:{functionCallingConfig:{mode:"ANY",allowedFunctionNames:["propor_acao"]}}} : {}),
                   generationConfig: { temperature: 0.2, maxOutputTokens: maxResponseTokens }
                 })
               });
@@ -1384,6 +1429,13 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
       }
 
       if (!calls.length) {
+        if(needsProposal && !proposalStaged && !proposalRetried){
+          proposalRetried=true;forceProposal=true;
+          const instruction="O usuário comunicou uma alteração. Confira os dados e os registros atuais e use propor_acao para preparar a confirmação. Se faltarem dados essenciais ou houver ambiguidade, explique qual informação falta. Não afirme que gravou.";
+          input.push({role:"user",content:[{type:"input_text",text:instruction}]});
+          googleContents.push({role:"user",parts:[{text:instruction}]});
+          continue;
+        }
         const rawAnswer = responseProvider === "gemini"
           ? googleParts.map((item) => item.text || "").filter(Boolean).join("\n").trim() || "Não recebi uma resposta."
           : result.output_text || output.filter((item) => item.type === "message").flatMap((item) => item.content || [])
@@ -1420,6 +1472,7 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
         return json(200, { answer, historySaved, modelUsed:responseProvider==="gemini"?lastGeminiModel:responseProvider==="openai"?(result.model||openaiModel):gatewayModel });
       }
 
+      forceProposal=false;
       onProgress("Conferindo os registros encontrados…");
       if (responseProvider === "gemini") {
         googleContents.push(googleModelContent);
@@ -1559,7 +1612,12 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
           }
           if (issue) toolResult = { error: issue };
           else {
+            // Os caminhos foram validados contra o usuário autenticado na entrada.
+            if(attachments.length) d.anexos=attachments.filter(a=>a.storagePath).map(a=>({
+              nome:a.filename,bucket:a.storageBucket,caminho:a.storagePath
+            }));
             toolResult = await stageAction(proposedAction,d,explicitActionRequest(message) || affirmative || reported);
+            if(toolResult.proposta_pendente) proposalStaged=true;
           }
         } else {
           toolResult = { error: "Ferramenta não disponível." };
