@@ -1,7 +1,8 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
+import SupportAttachments from "./SupportAttachments";
 
-export default function SupportMessage({message:m,mine,favorite,quoted,onReply,onFavorite,onDownload,children}){
+export default function SupportMessage({message:m,mine,favorite,quoted,onReply,onFavorite,onDownload,getPreview,children}){
  const [menu,setMenu]=useState(false),[offset,setOffset]=useState(0);
  const gesture=useRef(null),timer=useRef(null),root=useRef(null);
  const clear=()=>{if(timer.current)clearTimeout(timer.current);timer.current=null;};
@@ -38,7 +39,7 @@ export default function SupportMessage({message:m,mine,favorite,quoted,onReply,o
    {m.tipo==="melhoria"&&<b>🛠 Pedido de melhoria · {m.situacao}</b>}
    {quoted&&<button type="button" className="support-quote" onClick={()=>document.getElementById("support-msg-"+quoted.id)?.scrollIntoView({block:"nearest",behavior:"smooth"})}>{quoted.texto||"📎 Anexo"}</button>}
    <div id={"support-msg-"+m.id} className="support-message-text">{m.texto}</div>
-   {(m.arquivos||[]).map(f=><button key={f.path} onClick={()=>onDownload(f)}>📎 {f.name}</button>)}
+   <SupportAttachments files={m.arquivos||[]} getUrl={getPreview} onDownload={onDownload}/>
    {children}
    <small>{favorite&&<span title="Favorita">★ </span>}{new Date(m.criado_em).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})} {mine&&<span style={{color:m.visto_em?"#54aaff":"inherit"}} title={m.visto_em?"Visualizada":m.entregue_em?"Entregue":"Enviada"}>{m.entregue_em?" ✓✓":" ✓"}</span>}</small>
   </div>
@@ -50,3 +51,4 @@ export default function SupportMessage({message:m,mine,favorite,quoted,onReply,o
   </div>}
  </article>;
 }
+
