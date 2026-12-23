@@ -529,6 +529,33 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     } finally { if (mountedRef.current) setMicStarting(false); }
   }
   const scrollRef = useRef(null);
+  const followBottom=useRef(true), smoothScroll=useRef(false), scrollTimer=useRef(null);
+  const [showScrollDown,setShowScrollDown]=useState(false);
+  const handleMessageScroll=useCallback(()=>{
+    const el=scrollRef.current;if(!el)return;
+    const distance=Math.max(0,el.scrollHeight-el.clientHeight-el.scrollTop);
+    if(smoothScroll.current && distance>48)return;
+    if(smoothScroll.current){smoothScroll.current=false;clearTimeout(scrollTimer.current);}
+    followBottom.current=distance<=48;
+    setShowScrollDown(distance>120);
+  },[]);
+  const interruptSmoothScroll=useCallback(()=>{
+    if(!smoothScroll.current)return;
+    smoothScroll.current=false;clearTimeout(scrollTimer.current);handleMessageScroll();
+  },[handleMessageScroll]);
+  function scrollToLatest(){
+    const el=scrollRef.current;if(!el)return;
+    clearTimeout(scrollTimer.current);followBottom.current=true;setShowScrollDown(false);
+    const reduced=window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    smoothScroll.current=!reduced;
+    el.scrollTo({top:el.scrollHeight,behavior:reduced?"auto":"smooth"});
+    if(!reduced)scrollTimer.current=setTimeout(()=>{smoothScroll.current=false;handleMessageScroll();},1600);
+  }
+  useEffect(()=>()=>clearTimeout(scrollTimer.current),[]);
+  useLayoutEffect(()=>{
+    clearTimeout(scrollTimer.current);smoothScroll.current=false;followBottom.current=true;setShowScrollDown(false);
+    if(scrollRef.current)scrollRef.current.scrollTop=scrollRef.current.scrollHeight;
+  },[conversationId]);
   useEffect(()=>{setVisibleCount(60);setFindTarget(null);previousScroll.current=null;},[conversationId]);
   useLayoutEffect(()=>{
     if(previousScroll.current!==null && scrollRef.current){
@@ -537,13 +564,18 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     }
   },[visibleCount]);
   function showOlder(){
+    followBottom.current=false;
     if(scrollRef.current)previousScroll.current=scrollRef.current.scrollHeight-scrollRef.current.scrollTop;
     setVisibleCount(n=>n+60);
   }
   const fileRef = useRef(null);
   const storageKey = lockFolder ? `arthur-conversa-id:${initialFolder}` : "arthur-conversa-id";
 
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [messages, busy, progress]);
+  useLayoutEffect(()=>{
+    if(followBottom.current && !smoothScroll.current && scrollRef.current){
+      scrollRef.current.scrollTop=scrollRef.current.scrollHeight;setShowScrollDown(false);
+    }
+  },[messages,busy,progress]);
 
   function reportProgress(message) {
     const next = String(message || "Trabalhando nisso…");
@@ -819,6 +851,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     const rawPrompt = text.trim() || (upload.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
     const prompt=slash?"/"+slash+" "+rawPrompt:rawPrompt;
     if (!rawPrompt || busy || switching) return;
+    followBottom.current=true;setShowScrollDown(false);
     const started = performance.now();
     workSteps.current = [];
     const fileNames = upload.map((item) => item.name).join(", ");
@@ -1069,7 +1102,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             </button>)}
           </div>}
           {findOpen && selectedFolder!==BUSCA_PASTA && <ChatFind containerRef={scrollRef} messages={messages} renderStart={renderStart} renderEnd={renderEnd} onTarget={setFindTarget} onClose={()=>setFindOpen(false)}/>}
-          <div ref={scrollRef} aria-live="polite" className="message-list">
+          <div ref={scrollRef} aria-live="polite" className="message-list" onScroll={handleMessageScroll} onWheel={interruptSmoothScroll} onTouchStart={interruptSmoothScroll}>
             {!artMode && !messages.length && <div className="mobile-empty-state"><div className="empty-mark">A</div><strong>Arthur 3.0</strong><span>Escolha por onde quer começar</span><div className="empty-actions"><button type="button" onClick={() => setMobileModulePickerOpen(true)}>Escolher módulo</button><button type="button" onClick={() => createConversation()}>＋ Novo chat</button></div></div>}
             {!findOpen && findTarget===null && messages.length>visibleCount&&<button type="button" className="older-messages" onClick={showOlder}>Carregar mensagens anteriores · {messages.length-visibleCount}</button>}
             {!findOpen && findTarget!==null && renderStart>0 && <button type="button" className="older-messages" onClick={()=>setFindTarget(Math.max(0,renderStart-1))}>Mensagens anteriores</button>}
@@ -1105,6 +1138,9 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             </div>}
           </div>
           <div className={"composer " + (artMode ? "art-composer" : "")}>
+            {showScrollDown && <button type="button" className="chat-scroll-down" onClick={scrollToLatest} aria-label="Ir para as mensagens mais recentes" title="Ir para o fim da conversa">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg>
+            </button>}
             {files.length > 0 && <AttachmentPreviews files={files} onRemove={removeFile} disabled={busy || switching} />}
             <div className="composer-box" style={{position:"relative"}}>
             <div style={{position:"relative"}}>
@@ -1226,6 +1262,11 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         @media(prefers-reduced-motion:reduce){.spinner,.step-pulse{animation:none}}
         .audio-fallback{display:inline-flex;position:relative;cursor:pointer;text-decoration:underline;font-size:12px;padding:6px}.audio-fallback input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
         .voice-input{position:relative}.voice-input textarea{box-sizing:border-box;padding-right:48px!important}.voice-button{position:absolute;right:9px;bottom:10px;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:#989aa5;cursor:pointer}.voice-button:hover{background:#30323a;color:#fff}.voice-button.recording{background:#b83a49;color:white}.voice-button:disabled{opacity:.5;cursor:wait}:global(html[data-theme="light"]) .voice-button{color:#535761}
+        .chat-scroll-down{position:absolute;left:50%;top:0;transform:translate(-50%,-115%);display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid #555863;border-radius:50%;background:#24262d;color:#e5e7eb;box-shadow:0 2px 8px #0003;cursor:pointer;z-index:4;transition:background .15s,box-shadow .15s}
+        .chat-scroll-down:hover{background:#343740;box-shadow:0 3px 10px #0004}
+        .chat-scroll-down:focus-visible{outline:2px solid #5697ed;outline-offset:3px}
+        :global(html[data-theme="light"]) .chat-scroll-down{background:#fff;color:#34363d;border-color:#d9dce3;box-shadow:0 2px 8px #0002}
+        @media(prefers-reduced-motion:reduce){.chat-scroll-down{transition:none}}
         .composer-box{border:1px solid #41434c;border-radius:22px;background:#202127;padding:10px 12px 9px;box-shadow:0 2px 8px #0002}
         .composer-box:focus-within{border-color:#646875}
         .composer-box .voice-input textarea{background:transparent!important;border:0!important;box-shadow:none!important;padding:5px 5px 8px!important;min-height:48px;max-height:28vh;resize:vertical;font-size:15px;line-height:1.5;color:inherit;width:100%;box-sizing:border-box}
@@ -1239,7 +1280,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
         :global(html[data-theme="light"]) .composer-box{background:#fff;border-color:#d9dce3;color:#24262c;box-shadow:0 2px 7px #0000000b}
         :global(html[data-theme="light"]) .composer-box .stop-button{background:#353943;color:white}
         @media(max-width:760px){.composer-box{padding:8px 9px 7px;border-radius:19px}.composer-box .composer-actions{gap:4px}.composer-box .voice-input textarea{font-size:16px!important}.composer-box .send-button{width:36px;height:36px}.footer-note{display:none}}
-        .composer{border-top:1px solid #24252c;padding:13px clamp(14px,2vw,24px) 12px;background:#111318}
+        .composer{position:relative;z-index:2;border-top:1px solid #24252c;padding:13px clamp(14px,2vw,24px) 12px;background:#111318}
         textarea{width:100%;min-height:64px;resize:vertical;background:#1b1c22;color:#ededf0;border:1px solid #34363e;border-radius:16px;padding:14px 16px;font:inherit;font-size:13.5px;line-height:1.55;outline:none;transition:border-color .15s,box-shadow .15s}
         textarea:focus{border-color:#666874;box-shadow:0 0 0 2px #ffffff0b}
         textarea::placeholder{color:#777984}
