@@ -1,3 +1,4 @@
+import { currentPaymentStatus } from "../../../lib/financial-confirmed-status.js";
 import {financialReportIntent,isAcknowledgement} from "../../../lib/financial-report-intent.mjs";
 import {runClosingReport} from "../../../lib/financial-closing-report.mjs";
 import {selectedChatModel} from "../../../lib/chat-models-server.js";
@@ -679,6 +680,9 @@ Para pedidos abrangentes, construa a resposta a partir das linhas disponíveis e
 Use títulos curtos em negrito, parágrafos separados e tabelas Markdown para listas financeiras com vários títulos. Em listas de ateliês, use uma linha por ateliê e colunas de valor, baixas informadas, saldo e situação quando houver evidência. Mostre pagamentos parciais com data e valor, preserve o valor original e calcule o saldo em centavos. Uma baixa anterior à data da posição só reduz o título se houver vínculo explícito e se ainda não estiver incluída no valor apresentado. Confira as somas das colunas e evite reaplicar baixas. Diferencie títulos distintos do mesmo favorecido e consolide apenas duplicatas identificadas. Não repita o mesmo título em uma tabela e novamente em uma lista. Apresente o total com o escopo e a data da posição. Para cada título, confronte a posição inicial com as correções explícitas posteriores e use a mais recente aplicável. Evite a frase genérica “Esses dados são históricos quando não há confirmação mais recente”. Quando a situação atual não puder ser confirmada, informe a data da posição e a pendência específica junto ao título afetado. Não atribua data atual a um registro antigo nem omita uma divergência relevante.
 ## Memória compartilhada
 Cada conversa mantém seu próprio histórico. Busque referências específicas nos outros módulos e nas conversas do mesmo usuário. Cruze registros e correções por referência, data e origem. Preserve o padrão aprovado de cada módulo. Nunca trate uma ausência na pasta ativa como ausência em toda a base.
+## Pagamentos confirmados entre conversas
+O status atual de financeiro_lancamentos é a fonte operacional para baixas confirmadas. Consulte o título e a memória compartilhada de pagamento antes de responder. Uma confirmação posterior do mesmo ID substitui a situação antiga de aberto. Para vincular fontes sem ID comum, confira favorecido, documento, valor e vencimento da parcela. Não aplique a baixa a outros títulos de mesmo valor ou mesma NF. Relato do usuário sem gravação confirmada deve ser identificado como informado, com a confirmação pendente. Após confirmação no sistema, informe pago com a data registrada.
+
 ## Ações nos módulos
 Quando o usuário comunicar um fato operacional novo (pagamento, recebimento, frete, mudança de OS, compra, veículo, auditoria ou conferência), consulte primeiro os registros existentes, inclusive registros_operacionais. Se for apenas discussão, hipótese ou pergunta, continue a conversa sem propor gravação. Se houver pedido explícito de lançar ou alterar, reúna os dados e use propor_acao para executar a gravação. Só informe que foi salvo após retorno confirmado do banco. Para fatos comunicados casualmente, pergunte se deseja integrar. Para fatos informados casualmente, pergunte se deseja integrar; a proposta é apenas uma pergunta com botões e não grava até a confirmação. Se o usuário disser não, siga a conversa. Não repita a pergunta para a mesma ação recusada.
 Para “paguei JB Facas”, pesquise financeiro_lancamentos e contas_pagar por fornecedor e referências, inclusive variações. Se houver um único título atual compatível, proponha baixar_financeiro com ID, valor, data e banco. Se houver vários, título apenas histórico, baixa parcial ou dados críticos ausentes, pergunte antes e não invente um lançamento. Se já estiver pago, informe sem duplicar. Para um pagamento explicitamente informado por Rodrigo, registre a baixa do título único identificado, mesmo sem comprovante. Quando banco não for informado, use “Não informado”. Quando a data não for conhecida, sinalize que a data usada é a do aviso. Nunca invente dados. Para novos títulos, proponha criar_financeiro com tipo, descrição, valor, favorecido e datas conhecidas. Nunca execute pagamento bancário. Não diga salvo antes da confirmação do banco.
@@ -832,6 +836,11 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
     }
     const normalizeAction = v => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
     const rawAction = normalizeAction(message);
+    if (!attachments.length) {
+      const currentStatus=(folder===FOLDERS[0] || /\b(?:pagamento|pago|quitado|paguei|devendo)\b/.test(normalizedMessage)) ? await currentPaymentStatus(supabase,message,lookupTerms) : null;
+      if(currentStatus) return json(200,{answer:currentStatus,historySaved:await saveTurn(currentStatus)});
+    }
+
     // Promove apenas pagamentos com valor, data e conta explícitos na fonte documental.
     // O usuário confirma a criação e a baixa juntas na interface.
     const lastAssistant=[...history].reverse().find(m=>m.role==="assistant")?.content || "";
@@ -1527,9 +1536,30 @@ Memórias permanentes relevantes:\n${memoryText || "Nenhuma memória relacionada
             d.baixa_documentada={data:d.data||todaySaoPaulo(),banco:d.banco||"Não informado",
               data_assumida:!!d.data_assumida,fonte:"Pagamento informado na conversa"};
           }
+          let proposedAction=args.acao;
+          if (!issue && reported && proposedAction==="criar_financeiro" && d.valor && d.favorecido) {
+            const name=escapeFilter(d.favorecido);
+            const {data:matches,error:matchError}=await supabase.from("financeiro_lancamentos")
+              .select("id,tipo,descricao,favorecido,documento,vencimento,valor,status,atualizado_em")
+              .eq("valor",d.valor).in("status",["aberto","confirmado","pago"])
+              .or("favorecido.ilike.%"+name+"%,descricao.ilike.%"+name+"%").limit(100);
+            if(matchError) issue="Não consegui verificar títulos existentes. Nenhuma baixa foi feita.";
+            else {
+              const candidates=(matches||[]).filter(x=>x.tipo===d.tipo &&
+                (!d.documento || normalizeAction(x.documento)===normalizeAction(d.documento)) &&
+                (!d.vencimento || x.vencimento===d.vencimento));
+              if(candidates.length===1 && candidates[0].status==="pago") issue="Este título já consta pago no financeiro.";
+              else if(candidates.length===1) {
+                const row=candidates[0]; proposedAction="baixar_financeiro";
+                d.registro_id=String(row.id); d.descricao=row.descricao; d.versao=row.atualizado_em;
+                delete d.baixa_documentada;
+              } else if(candidates.length>1 || (matches||[]).length>=100)
+                issue="Há mais de um título compatível. Informe o documento e o vencimento da parcela antes da baixa.";
+            }
+          }
           if (issue) toolResult = { error: issue };
           else {
-            toolResult = await stageAction(args.acao,d,explicitActionRequest(message) || affirmative || reported);
+            toolResult = await stageAction(proposedAction,d,explicitActionRequest(message) || affirmative || reported);
           }
         } else {
           toolResult = { error: "Ferramenta não disponível." };
