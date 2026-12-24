@@ -1,3 +1,4 @@
+import {paymentIdentity,matchPaymentTitles,describePaymentTitle} from "../../../lib/payment-title-identity.mjs";
 import {confirmedActionEvidence} from "../../../lib/confirmed-actions-evidence.js";
 import { currentPaymentStatus } from "../../../lib/financial-confirmed-status.js";
 import {financialReportIntent,isAcknowledgement} from "../../../lib/financial-report-intent.mjs";
@@ -697,7 +698,7 @@ O status atual de financeiro_lancamentos é a fonte operacional para baixas conf
 
 ## Ações nos módulos
 Quando o usuário comunicar um fato operacional novo (pagamento, recebimento, frete, mudança de OS, compra, veículo, auditoria ou conferência), consulte primeiro os registros existentes, inclusive registros_operacionais. Se for apenas discussão, hipótese ou pergunta, continue a conversa sem propor gravação. Se houver pedido explícito de lançar ou alterar, reúna os dados e use propor_acao para executar a gravação. Só informe que foi salvo após retorno confirmado do banco. Para fatos comunicados casualmente, pergunte se deseja integrar. Para fatos informados casualmente, pergunte se deseja integrar; a proposta é apenas uma pergunta com botões e não grava até a confirmação. Se o usuário disser não, siga a conversa. Não repita a pergunta para a mesma ação recusada.
-Para “paguei JB Facas”, pesquise financeiro_lancamentos e contas_pagar por fornecedor e referências, inclusive variações. Se houver um único título atual compatível, proponha baixar_financeiro com ID, valor, data e banco. Se houver vários, título apenas histórico, baixa parcial ou dados críticos ausentes, pergunte antes e não invente um lançamento. Se já estiver pago, informe sem duplicar. Para um pagamento explicitamente informado por Rodrigo, registre a baixa do título único identificado, mesmo sem comprovante. Quando banco não for informado, use “Não informado”. Quando a data não for conhecida, sinalize que a data usada é a do aviso. Nunca invente dados. Para novos títulos, proponha criar_financeiro com tipo, descrição, valor, favorecido e datas conhecidas. Nunca execute pagamento bancário. Não diga salvo antes da confirmação do banco.
+Nunca solicite IDs internos ao usuário. Localize pelo nome comercial ou favorecido, vencimento, valor e documento, tolerando acentos e pequenas variações de grafia. IDs são usados internamente. Se houver ambiguidade, apresente opções com nome, vencimento e valor. Para “paguei JB Facas”, pesquise financeiro_lancamentos e contas_pagar por fornecedor e referências, inclusive variações. Se houver um único título atual compatível, proponha baixar_financeiro com ID, valor, data e banco. Se houver vários, título apenas histórico, baixa parcial ou dados críticos ausentes, pergunte antes e não invente um lançamento. Se já estiver pago, informe sem duplicar. Para um pagamento explicitamente informado por Rodrigo, registre a baixa do título único identificado, mesmo sem comprovante. Quando banco não for informado, use “Não informado”. Quando a data não for conhecida, sinalize que a data usada é a do aviso. Nunca invente dados. Para novos títulos, proponha criar_financeiro com tipo, descrição, valor, favorecido e datas conhecidas. Nunca execute pagamento bancário. Não diga salvo antes da confirmação do banco.
 Para produção, logística, compras, comercial, auditoria e arte, registre fatos em registros operacionais com setor, referência, descrição, data e status conhecidos. Para atualizar um registro operacional, consulte seu ID e use atualizar_setor preservando os campos relevantes. Essas alterações não reescrevem fotografias históricas. Não declare uma arte aprovada sem parecer e autorização.
 ${SYSTEM}\n${REPORT_STANDARD}\nPadrões aprovados salvos, aplicáveis somente à organização e rotina do módulo:\n${approvedStandards || "Nenhum padrão adicional salvo."}\n${approved ? (patternSaved?"A aprovação foi salva.":"Não foi possível salvar a aprovação; informe essa pendência.") : ""}\nPasta ativa: ${folder}. ${FOLDER_CONTEXT[folder]}\nData de hoje em São Paulo: ${todaySaoPaulo()}. Converta hoje/amanhã/esta semana para datas ISO antes de consultar.\n\nAuditoria específica de vencimentos (dados para conferência, referências textuais podem incluir pagamentos, hipóteses ou outras datas):
 ${JSON.stringify(paymentAudit)}
@@ -988,7 +989,7 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
       const readMatches=async(filter)=>{
         const all=[];let offset=0,expected=null;
         while(Date.now()<requestDeadline-10000){
-          let q=supabase.from("financeiro_lancamentos").select("id,tipo,descricao,favorecido,documento,valor,status,atualizado_em",{count:"exact"});
+          let q=supabase.from("financeiro_lancamentos").select("id,tipo,descricao,favorecido,documento,vencimento,valor,status,atualizado_em",{count:"exact"});
           q=filter(q).order("id").range(offset,offset+499);
           const {data,error,count}=await q;
           if(error || count==null || (expected!==null && count!==expected))return {data:all,error:error||new Error("Consulta mudou durante a leitura")};
@@ -998,25 +999,11 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
         }
         return {data:all,error:new Error("Consulta incompleta")};
       };
-      let {data: matches,error: lookupError}=await readMatches(q=>q.or("favorecido.ilike.%"+safe+"%,descricao.ilike.%"+safe+"%"));
-      // Uma grafia aproximada só gera proposta quando há um único título compatível.
-      if(!lookupError && !matches?.length){
-        const normalizeName=v=>normalizeAction(v).replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
-        const distance=(a,b)=>{
-          let row=Array.from({length:b.length+1},(_,i)=>i);
-          for(let i=1;i<=a.length;i++){const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(next[j-1]+1,row[j]+1,row[j-1]+(a[i-1]===b[j-1]?0:1));row=next;}return row[b.length];
-        };
-        const wanted=normalizeName(term);
-        const found=[];
-        const result=await readMatches(q=>q.in("status",["aberto","confirmado","pago","recebido"]));
-        if(result.error)lookupError=result.error;
-        for(const row of result.data||[]){
-          if([row.favorecido,row.descricao].filter(Boolean).some(v=>{
-            const n=normalizeName(v);return n===wanted || (wanted.length>=7 && Math.abs(n.length-wanted.length)<=2 && distance(n,wanted)<=2);
-          }))found.push(row);
-        }
-        matches=found;
-      }
+      // Nome comercial, documento, vencimento e valor resolvem o ID internamente.
+      const identity=paymentIdentity(paymentMessage);
+      const allTitles=await readMatches(q=>q.in("status",["aberto","confirmado","pago","recebido"]));
+      const lookupError=allTitles.error;
+      const matches=lookupError ? [] : matchPaymentTitles(allTitles.data||[],identity);
       const relevant=(matches||[]).filter(x=>/recebi/i.test(normalized) ? x.tipo==="conta_receber" : ["conta_pagar","salario","retirada"].includes(x.tipo));
       const open=relevant.filter(x=>["aberto","confirmado"].includes(x.status));
       const exact=value ? open.filter(x=>Number(x.valor)===value) : open;
@@ -1029,7 +1016,7 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
           "Pagamento informado para "+term+".",true);
       }
       else if (!exact.length) answer="Não localizei um título atual compatível para "+term+" na consulta concluída. Informe documento ou valor para vincular o pagamento.";
-      else if (exact.length>1) answer="Encontrei mais de um título para "+term+":\n"+exact.map(x=>"• "+x.id+" · "+x.descricao+" · "+Number(x.valor).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})).join("\n")+"\nQual título foi movimentado?";
+      else if (exact.length>1) answer="Encontrei mais de um título para "+term+":\n"+exact.map(x=>"• "+describePaymentTitle(x)).join("\n")+"\nQual destes vencimentos ou valores foi pago?";
       else {
         const row=exact[0];
         return prepareDirectAction("baixar_financeiro",{registro_id:String(row.id),descricao:row.descricao,
