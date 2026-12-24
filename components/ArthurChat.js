@@ -625,12 +625,16 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       const {data:jobs,error}=await supabase.from("arthur_chat_jobs").select("id,status,iniciado_em,atualizado_em,resultado").in("id",ids.slice(i,i+100)).eq("conversa_id",id);
       if(!error)for(const job of jobs||[])if(job.status==="complete"){jobTimes.set(job.id,elapsedSeconds(job.iniciado_em,job.atualizado_em));modelNames.set(job.id,job.resultado?.modelUsed);}
     }
+    const linkedMessage=window.location.hash.match(/^#(mensagem-\d+)$/)?.[1];
     setMessages(rows.map((row) => {
       const source = row.anexo?.origem === "ChatGPT" ? row.anexo?.sourceUrl : "";
       const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
       const stored = ((row.anexo?.tipo==="alerta_boleto" || row.anexo?.tipo==="resposta_vinculada") ? row.anexo.arquivos||[] : Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
       const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath, storageBucket: item.storageBucket }));
       return { id:row.id, replyTo:row.anexo?.tipo==="resposta_vinculada"?row.anexo.resposta:null, boletoItems:row.anexo?.tipo==="alerta_boleto"?row.anexo.boletos||[]:null, role: row.papel, timestamp:row.criado_em, seconds:jobTimes.get(row.request_id), modelUsed:modelNames.get(row.request_id), requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
+    }));
+    if(linkedMessage)requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      document.getElementById(linkedMessage)?.scrollIntoView({block:"center"});
     }));
   }, []);
 

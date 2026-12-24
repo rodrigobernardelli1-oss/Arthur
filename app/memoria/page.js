@@ -3,11 +3,13 @@
 import {useEffect,useState} from "react";
 import Shell from "../../components/Shell";
 import BuscarArthur from "../../components/BuscarArthur";
+import MemoryFiles from "../../components/MemoryFiles";
 import {supabase} from "../../lib/supabase";
 import {memoryColumns} from "../../lib/confirmed-payment-memory.mjs";
 
 const groups=[
   ["pagamentos","Pagamentos confirmados"],
+  ["arquivos","Arquivos"],
   ["pesquisa","Pesquisar memória"]
 ];
 const br=date=>date?date.slice(0,10).split("-").reverse().join("/"):"Data não informada";
@@ -15,11 +17,18 @@ const money=value=>value==null?"Valor não informado":Number(value).toLocaleStri
 
 export default function Memoria(){
   const [section,setSection]=useState("pagamentos");
+  const [fileId,setFileId]=useState("");
   const [rows,setRows]=useState([]);
   const [page,setPage]=useState(0);
   const [more,setMore]=useState(false);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState("");
+  useEffect(()=>{
+    const params=new URLSearchParams(window.location.search);
+    const file=params.get("arquivo");
+    if(file&&/^\d+:\d+$/.test(file)){setFileId(file);setSection("arquivos");}
+    else if(params.get("secao")==="arquivos")setSection("arquivos");
+  },[]);
   useEffect(()=>{
     if(section!=="pagamentos")return;
     let active=true;
@@ -40,9 +49,9 @@ export default function Memoria(){
   return <Shell titulo="🧠 Memória">
     <nav className="memory-sections" aria-label="Seções da Memória">
       {groups.map(([key,label])=><button key={key} type="button" aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}
-      <a href="/configuracoes?secao=conhecimento">Arquivos e conhecimento</a>
+      <a href="/configuracoes?secao=conhecimento">Base de conhecimento</a>
     </nav>
-    {section==="pesquisa"?<BuscarArthur/>:<>
+    {section==="arquivos"?<MemoryFiles selectedId={fileId}/>:section==="pesquisa"?<BuscarArthur/>:<>
       {loading?<p role="status">Carregando pagamentos…</p>:error?<p role="alert">{error}</p>:rows.length===0?<p>Nenhum pagamento confirmado na Memória.</p>:
         <div className="memory-table">
           <table>

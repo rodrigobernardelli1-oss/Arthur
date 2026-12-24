@@ -15,7 +15,7 @@ import {SOURCES} from "../../../lib/global-sources.js";
 import {scanGlobalEvidence} from "../../../lib/global-search.js";
 import {readPdfPages,indexAttachment} from "../../../lib/attachment-knowledge.js";
 import { explicitActionRequest } from "../../../lib/shared-action-intent.js";
-import {productionListing} from "../../../lib/production-report.js";
+import {productionListing,productionSnapshot} from "../../../lib/production-report.js";
 import {REPORT_STANDARD,approvedPattern} from "../../../lib/report-standards.js";
 import { paymentHistoryIntent, scanPaymentHistory, formatPaymentHistory, paymentReconciliationEvidence, reportedPaymentIntent, reportedPaymentDate, categoricalNoDebt, formatOpenPaymentEvidence, resolvePaymentConflicts } from "../../../lib/payment-history-scan.js";
 import { paymentDateRequest, paymentDateEvidence, hasPaymentEvidence, hasCategoricalNoPayments } from "../../../lib/payment-date-evidence.js";
@@ -871,6 +871,16 @@ async function handleAgent(request, internalProgress = () => {}) {
       const answer=await runClosingReport(supabase,authData.user.id,closingIntent,scanPaymentHistory,onProgress,paymentReportStyle(await loadStandards()));
       return json(200,{answer,historySaved:await saveTurn(answer)});
     }
+    const paymentHistoryQuery = !attachments.length && (!slash.command || slash.command==="varredura") ? paymentHistoryIntent(message,todaySaoPaulo()) : null;
+    if(paymentHistoryQuery?.mode==="paid" &&
+      !/\b(?:analise|analisar|compare|comparar|por que|porque|diferenca|conciliacao|concilie|explique)\b/.test(normalizeScan(message))){
+      const [report,standards]=await Promise.all([
+        scanPaymentHistory(supabase,authData.user.id,paymentHistoryQuery,onProgress),
+        loadStandards()
+      ]);
+      const answer=renderPaymentReport(report,paymentReportStyle(standards,message));
+      return json(200,{answer,historySaved:await saveTurn(answer,{skipArt:true,skipSupplier:true}),partial:!report.complete});
+    }
     if(!attachments.length&&!slash.command&&!body.outputMode&&isAcknowledgement(message)){
       const reply=(!preferredModel?await quickGreeting(message,history,openaiKeys,googleKeys,request.signal):null)||"Combinado, Rodrigo.";
       return json(200,{answer:reply,historySaved:await saveTurn(reply,{skipArt:true})});
@@ -958,7 +968,6 @@ async function handleAgent(request, internalProgress = () => {}) {
     const reportsPromise = profile.comprehensive && !attachments.length
       ? Promise.all(profile.domains.slice(0,3).map(d=>latestReport(supabase,folderByDomain[d],authData.user.id,message,onProgress)))
       : Promise.resolve([]);
-    const paymentHistoryQuery = !attachments.length && (!slash.command || slash.command==="varredura") ? paymentHistoryIntent(message,todaySaoPaulo()) : null;
     const paymentHistoryPromise = paymentHistoryQuery
       ? scanPaymentHistory(supabase,authData.user.id,paymentHistoryQuery,onProgress)
       : Promise.resolve(null);
@@ -1021,7 +1030,7 @@ Para pedidos abrangentes, construa a resposta a partir das linhas disponíveis e
 ## Organização das respostas
 Use títulos curtos em negrito, parágrafos separados e tabelas Markdown para listas financeiras com vários títulos. Em listas de ateliês, use uma linha por ateliê e colunas de valor, baixas informadas, saldo e situação quando houver evidência. Mostre pagamentos parciais com data e valor, preserve o valor original e calcule o saldo em centavos. Uma baixa anterior à data da posição só reduz o título se houver vínculo explícito e se ainda não estiver incluída no valor apresentado. Confira as somas das colunas e evite reaplicar baixas. Diferencie títulos distintos do mesmo favorecido e consolide apenas duplicatas identificadas. Não repita o mesmo título em uma tabela e novamente em uma lista. Apresente o total com o escopo e a data da posição. Para cada título, confronte a posição inicial com as correções explícitas posteriores e use a mais recente aplicável. Evite a frase genérica “Esses dados são históricos quando não há confirmação mais recente”. Quando a situação atual não puder ser confirmada, informe a data da posição e a pendência específica junto ao título afetado. Não atribua data atual a um registro antigo nem omita uma divergência relevante.
 ## Memória compartilhada
-Cada conversa mantém seu próprio histórico. Busque referências específicas nos outros módulos e nas conversas do mesmo usuário. Cruze registros e correções por referência, data e origem. Preserve o padrão aprovado de cada módulo. Nunca trate uma ausência na pasta ativa como ausência em toda a base.
+Cada conversa mantém seu próprio histórico. Busque referências específicas nos outros módulos e nas conversas do mesmo usuário. Cruze registros e correções por referência, data e origem. Preserve o padrão aprovado de cada módulo. Nunca trate uma ausência na pasta ativa como ausência em toda a base. Quando pedirem um comprovante, PDF ou imagem anterior, procure arquivos_memoria pelo assunto, favorecido, documento ou nome de arquivo. Para arquivo encontrado, indique a origem e vincule [Abrir na Memória](/memoria?arquivo=ID) com o id retornado, sem inventar o arquivo ou endereço.
 ## Pagamentos confirmados entre conversas
 O status atual de financeiro_lancamentos é a fonte operacional para baixas confirmadas. Consulte o título e a memória compartilhada de pagamento antes de responder. Uma confirmação posterior do mesmo ID substitui a situação antiga de aberto. Para vincular fontes sem ID comum, confira favorecido, documento, valor e vencimento da parcela. Não aplique a baixa a outros títulos de mesmo valor ou mesma NF. A confirmação do próprio usuário estabelece que o pagamento ocorreu. Se o vínculo contábil não estiver gravado, informe a situação como paga conforme o usuário, com os dados que ele forneceu. Só há confirmação pendente quando existe uma proposta azul ainda acionável.
 
@@ -1148,17 +1157,21 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
         result.rows=result.rows.map(row=>confirmed.has(String(row.id))?{...row,status:"pago",data_movimento:confirmed.get(String(row.id)).date}:row);
       }
     }
-    // Listas de pagamentos usam as linhas verificadas, preservando relatos e baixas distintas.
-    if (paymentHistory?.query.mode==="paid" && !/\b(?:analise|analisar|compare|comparar|por que|porque|diferenca|conciliacao|concilie|explique)\b/.test(normalizedMessage)) {
-      const answer=renderPaymentReport(paymentHistory,paymentReportStyle(standardsResult,message));
-      return json(200,{answer,historySaved:await saveTurn(answer),partial:!paymentHistory.complete});
-    }
-
     // Listagens gerais de OS são montadas a partir das linhas, sem depender da síntese do modelo.
     const listAllOs=profile.domains.length===1&&profile.domains[0]==="producao"&&
       /\b(?:liste|listar|lista completa|relatorio completo|relacao completa|todas as os|todas as ordens)\b/.test(normalizedMessage)&&
       !lookupTerms.length&&!attachments.length&&!/\d{2}\/\d{2}|\b(?:hoje|amanha|ontem|semana|mes|periodo)\b/.test(normalizedMessage);
     if(listAllOs){
+      const [memory,changes]=await Promise.all([
+        supabase.from("arthur_memorias").select("conteudo,fonte").eq("categoria","producao_os").eq("chave","os:posicao:atual").eq("ativo",true).maybeSingle(),
+        supabase.from("arthur_registros_operacionais").select("referencia,descricao,status,atualizado_em")
+          .eq("setor","producao").order("atualizado_em").limit(1000)
+      ]);
+      const snapshot=productionSnapshot(memory.data,changes.data);
+      if(snapshot){
+        const answer=productionListing(snapshot.rows,{snapshot,incomplete:!!changes.error});
+        return json(200,{answer,historySaved:await saveTurn(answer,{skipSupplier:true}),partial:!!changes.error});
+      }
       const first=sourceResults.find(r=>r.source==="Ordens de serviço em produção");
       if(first&&!first.error&&Array.isArray(first.rows)&&first.rows.length){
         const rows=[...first.rows],count=first.count??rows.length;
