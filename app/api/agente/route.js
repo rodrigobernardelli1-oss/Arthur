@@ -969,7 +969,9 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
     const previousUser = [...history].reverse().find(m=>m.role==="user")?.content || "";
     const paymentMessage = /[?]/.test(message) || /\b(?:nao|nunca|amanha|vou|irei|devo)\b/.test(rawAction) ? "" : paymentStart.test(rawAction) || /\b(?:pagou|apgou|quitou|pago|paga)$/.test(rawAction) ? message
       : paymentStart.test(normalizeAction(previousUser)) && /^(?:foi |pela? |no |na |via )?(?:nubank|cresol|cressol|infinity|infiniti|caixa|mercado pago|dinheiro|cheque)\b/i.test(rawAction)
-        ? previousUser + " " + message : "";
+        ? previousUser + " " + message
+      : paymentStart.test(normalizeAction(previousUser)) && /qual destes vencimentos ou valores foi pago/i.test([...history].reverse().find(m=>m.role==="assistant")?.content || "") && /^\s*(?:o de |dia |vencimento |r\$\s*)?(?:\d{1,2}\/\d{1,2}(?:\/\d{4})?|[\d.]+,\d{2})[.! ]*$/i.test(message)
+        ? previousUser + (/\d{1,2}\/\d{1,2}/.test(message) ? " vencimento " : " ") + message : "";
     if (!attachments.length && paymentMessage) {
       const normalized=normalizeAction(paymentMessage);
       const bankMatch=normalized.match(/\b(cresol|cressol|nubank|infinity|infiniti|caixa|mercado pago|dinheiro|cheque)\b(?:\s+(pj|pf))?/);
