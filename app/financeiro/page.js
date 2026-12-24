@@ -1,4 +1,5 @@
 "use client";
+import DiagnosticoFinanceiro from "../../components/DiagnosticoFinanceiro";
 import Shell from "../../components/Shell";
 import Tabela from "../../components/Tabela";
 import FinanceiroAtual from "../../components/FinanceiroAtual";
@@ -9,6 +10,7 @@ export default function Financeiro() {
   return (
     <Shell titulo="Financeiro" sub="Contas atuais e fotografias históricas do sistema, claramente separadas.">
       <p><a href="/financeiro/alertas">🔔 Ver contas para pagar e alertas</a></p>
+      <DiagnosticoFinanceiro />
       <FinanceiroAtual />
       <ImportarPagamentos />
       <ImportarRecebiveis />
@@ -17,3 +19,4 @@ export default function Financeiro() {
     </Shell>
   );
 }
+
