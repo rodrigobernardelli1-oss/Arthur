@@ -549,7 +549,7 @@ async function handleAgent(request, internalProgress = () => {}) {
     const providedSupplier=supplierFromText(originalMessage);
     const userConfirmedPayment=paymentNotice(originalMessage);
     const shortConfirmation=!attachments.length && /^(?:sim|confirmo|confirmado|pode registrar|pode salvar|pode baixar|confirmo todos|pode lançar)[.! ]*$/i.test(originalMessage);
-    const userRequestedSave=slash.command==="salvar" || /^(?:(?:arthur|por favor)[, ]+)?(?:lance|lancar|registre|registrar|salve|salva|salvar|adicione|adicionar|cadastre|cadastrar)\b/.test(normalizeScan(originalMessage));
+    const userRequestedSave=!/\b(?:simulacao|simule|faz de conta|se eu|sem salvar|nao salve|so uma previa|apenas uma previa)\b/.test(normalizeScan(originalMessage)) && (slash.command==="salvar" || /^(?:(?:arthur|por favor)[, ]+)?(?:lance|lancar|registre|registrar|salve|salva|salvar|adicione|adicionar|cadastre|cadastrar)\b/.test(normalizeScan(originalMessage)));
 
     async function savePaymentFact(details,sourceKey="",existingTitle=null,reportTime=null){
       if(!conversationId || !details.favorecido)return null;
