@@ -105,3 +105,14 @@ test("fechamento histórico como fonte sem somar títulos em aberto",async()=>{
  assert.match(report,/Creta/);
  assert.doesNotMatch(report,/R\$\s*0,00|Papel/);
 });
+
+
+test("orientações e homologação não aparecem como relatos de pagamento",async()=>{
+ const db=mock({arthur_mensagens:[
+  {id:1,usuario_id:"u",papel:"user",criado_em:"2026-12-18",conteudo:"✅ Pago em dia — 0 dias de atraso."},
+  {id:2,usuario_id:"u",papel:"user",criado_em:"2026-12-18",conteudo:"Paguei parcialmente TESTE HOMOLOGACAO ARTHUR 2412 R$ 40,00"},
+  {id:3,usuario_id:"u",papel:"user",criado_em:"2026-12-18",conteudo:"Paguei Oficina Central R$ 20,00"}
+ ]});
+ const r=await scanPaymentHistory(db,"u",paymentHistoryIntent("Quais pagamentos fiz em 18/12/2026?",today));
+ assert.deepEqual(r.mentions.filter(m=>m.confirmation).map(m=>m.id),[3]);
+});
