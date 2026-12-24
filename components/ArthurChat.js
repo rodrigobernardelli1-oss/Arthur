@@ -4,7 +4,7 @@ import SidebarToggle from "./SidebarToggle";
 import {useDesktopSidebarCollapsed} from "../lib/sidebar-layout";
 import ScanDownload from "./ScanDownload";
 import {SlashPicker,CommandBadge} from "./SlashPicker";
-import {COMMANDS,parseSlash} from "../lib/slash-commands";
+import {COMMANDS,parseSlash,chatCommand,normalizeScan} from "../lib/slash-commands";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Shell from "./Shell";
@@ -329,6 +329,12 @@ function PdfReportAttachment({file}){
 export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = false, artMode = false, titulo = "Agente Arthur", subtitulo = "" }) {
   const sidebarCollapsed=useDesktopSidebarCollapsed();
   const [messages, setMessages] = useState([]);
+  const [replyTo, setReplyTo] = useState(null);
+  const composerInput = useRef(null);
+  function selectReply(message) {
+    setReplyTo({requestId:message.requestId, preview:String(message.content||"").replace(/\s+/g," ").slice(0,160)});
+    composerInput.current?.focus();
+  }
   const [visibleCount,setVisibleCount]=useState(60);
   const [findOpen,setFindOpen]=useState(false);
   const [findTarget,setFindTarget]=useState(null);
@@ -360,10 +366,10 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   }
   useEffect(() => {
     if (!jumpRequest) return;
-    const element = document.getElementById("response-" + jumpRequest) || document.getElementById("mensagem-" + (messages.find(m=>m.requestId===jumpRequest)?.id||""));
+    const element = document.getElementById("response-" + jumpRequest) || document.getElementById("mensagem-" + (messages.find(m=>m.role==="assistant" && m.requestId===jumpRequest)?.id||""));
     if (element) { element.scrollIntoView({ block: "center", behavior: "smooth" }); setJumpRequest(""); }
     else {
-      const index=messages.findIndex(m=>m.requestId===jumpRequest);
+      const index=messages.findIndex(m=>m.role==="assistant" && m.requestId===jumpRequest);
       if(index>=0) setVisibleCount(Math.max(60,messages.length-index));
     }
   }, [jumpRequest, messages, visibleCount]);
@@ -395,8 +401,8 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
   const [slash,setSlash]=useState("");
   const [slashIndex,setSlashIndex]=useState(0);
   const [slashDismissed,setSlashDismissed]=useState(false);
-  const slashMatch=!slash&&!slashDismissed?text.match(/^\/([a-z]*)$/i):null;
-  const slashItems=slashMatch?COMMANDS.filter(c=>c.name.startsWith(slashMatch[1].toLowerCase())):[];
+  const slashMatch=!slash&&!slashDismissed?text.match(/^\/([\p{L}-]*)$/iu):null;
+  const slashItems=slashMatch?COMMANDS.filter(c=>normalizeScan(c.name).startsWith(normalizeScan(slashMatch[1]))):[];
   function chooseSlash(name){setSlash(name);setText("");setSlashIndex(0);setSlashDismissed(false);if(name==="pdf")setOutputMode("pdf");}
   const [files, setFiles] = useState([]);
   const [draggingFiles, setDraggingFiles] = useState(false);
@@ -574,7 +580,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     clearTimeout(scrollTimer.current);smoothScroll.current=false;followBottom.current=true;setShowScrollDown(false);
     if(scrollRef.current)scrollRef.current.scrollTop=scrollRef.current.scrollHeight;
   },[conversationId]);
-  useEffect(()=>{setVisibleCount(60);setFindTarget(null);previousScroll.current=null;},[conversationId]);
+  useEffect(()=>{setVisibleCount(60);setFindTarget(null);setReplyTo(null);previousScroll.current=null;},[conversationId]);
   useLayoutEffect(()=>{
     if(previousScroll.current!==null && scrollRef.current){
       scrollRef.current.scrollTop=scrollRef.current.scrollHeight-previousScroll.current;
@@ -622,9 +628,9 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     setMessages(rows.map((row) => {
       const source = row.anexo?.origem === "ChatGPT" ? row.anexo?.sourceUrl : "";
       const sourceUrl = typeof source === "string" && /^https:\/\/chatgpt\.com\/(?:c|g\/[^/]+\/c)\/[a-zA-Z0-9-]+$/.test(source) ? source : "";
-      const stored = (row.anexo?.tipo==="alerta_boleto" ? row.anexo.arquivos||[] : Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
+      const stored = ((row.anexo?.tipo==="alerta_boleto" || row.anexo?.tipo==="resposta_vinculada") ? row.anexo.arquivos||[] : Array.isArray(row.anexo) ? row.anexo : row.anexo ? [row.anexo] : []).filter((item) => item?.filename);
       const attachments = stored.map((item) => ({ name: item.filename, mimeType: item.mimeType, storagePath: item.storagePath, storageBucket: item.storageBucket }));
-      return { id:row.id, boletoItems:row.anexo?.tipo==="alerta_boleto"?row.anexo.boletos||[]:null, role: row.papel, timestamp:row.criado_em, seconds:jobTimes.get(row.request_id), modelUsed:modelNames.get(row.request_id), requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
+      return { id:row.id, replyTo:row.anexo?.tipo==="resposta_vinculada"?row.anexo.resposta:null, boletoItems:row.anexo?.tipo==="alerta_boleto"?row.anexo.boletos||[]:null, role: row.papel, timestamp:row.criado_em, seconds:jobTimes.get(row.request_id), modelUsed:modelNames.get(row.request_id), requestId: row.request_id, content: row.conteudo, outputMode:row.anexo?.outputMode || "", pdf:row.anexo?.pdf || null, sourceUrl, attachments, fileName: attachments.map((item) => item.name).join(", ") || null };
     }));
   }, []);
 
@@ -867,17 +873,18 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     if (!conversationId) { setHistoryWarning("Abra ou crie um chat antes de enviar."); return; }
     if (listening || transcribing || micStarting) return;
     const rawPrompt = text.trim() || (upload.length ? (artMode ? "Confira os arquivos anexados. Compare a arte com as referências e apresente o parecer técnico." : "Analise o arquivo anexado e resuma as informações importantes.") : "");
-    const prompt=slash?"/"+slash+" "+rawPrompt:rawPrompt;
-    if (!rawPrompt || busy || switching) return;
+    const prompt=slash?"/"+slash+(rawPrompt?" "+rawPrompt:""):rawPrompt;
+    if (!prompt || busy || switching) return;
     followBottom.current=true;setShowScrollDown(false);
     const started = performance.now();
     workSteps.current = [];
     const fileNames = upload.map((item) => item.name).join(", ");
-    const userMessage = { role: "user", timestamp:new Date().toISOString(), content: prompt, fileName: fileNames || null, attachments: upload.map(({ name, mimeType, previewUrl }) => ({ name, mimeType, previewUrl })) };
+    const selectedReply=replyTo;
+    const userMessage = { role: "user", replyTo:selectedReply, timestamp:new Date().toISOString(), content: prompt, fileName: fileNames || null, attachments: upload.map(({ name, mimeType, previewUrl }) => ({ name, mimeType, previewUrl })) };
     setJobStarted(new Date().toISOString());
     setBusy(true); setProgressSteps([]); setProgressOpen(false); reportProgress(upload.length ? (artMode ? "Preparando os arquivos para a conferência…" : "Preparando o arquivo para análise…") : "Entendendo sua solicitação…"); setError("");
     const previous = messages.slice(-12).map((m) => ({ role: m.role === "assistant" ? "model" : "user", content: (m.fileName ? `${m.content} [arquivo(s) anexado(s): ${m.fileName}]` : m.content).slice(0, 2000) }));
-    setMessages((old) => [...old, userMessage]); setText("");setSlash("");setSlashDismissed(false);
+    setMessages((old) => [...old, userMessage]); setText("");setSlash("");setSlashDismissed(false);setReplyTo(null);
     setFiles([]); if (fileRef.current) fileRef.current.value = "";
     const requestId = newId();
     let conversationTitle = "";
@@ -914,7 +921,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
       const attachments=preparedUploads.map(item=>item.attachment);
       const savedUserTurn = await supabase.from("arthur_mensagens").upsert({
         usuario_id: userId, conversa_id: conversationId, request_id: requestId, papel: "user", conteudo: prompt,
-        anexo: attachments.length ? attachments.map(({ filename, mimeType, storagePath, storageBucket }) => ({ filename, mimeType, storagePath, storageBucket })) : null
+        anexo: selectedReply ? {tipo:"resposta_vinculada",resposta:selectedReply,arquivos:attachments} : (attachments.length ? attachments : null)
       }, { onConflict: "request_id,papel", ignoreDuplicates: true });
       const savedConversation = await supabase.from("arthur_conversas").upsert({
         id: conversationId, usuario_id: userId, titulo: conversationTitle, pasta: folderName, atualizado_em: new Date().toISOString()
@@ -925,7 +932,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
         setConversations((old) => old.map((item) => item.id === conversationId ? { ...item, titulo: conversationTitle, atualizado_em: new Date().toISOString() } : item));
       }
       const response=await fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
-        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:messageStoragePath?"Texto extenso enviado":prompt,messageStoragePath:messageStoragePath||undefined,history:previous,attachments,modelChoice,outputMode:outputMode || (parseSlash(prompt).command==="pdf" || (parseSlash(prompt).command==="varredura" && /\bpdf\b/i.test(prompt))?"pdf":"") || (/\b(?:gerar|gere|crie|criar|faça|fazer|mande|enviar|envie|relatório|relatorio)\b/i.test(prompt) && /\bpdf\b/i.test(prompt) ? "pdf" : "")}})});
+        body:JSON.stringify({id:requestId,payload:{conversationId,conversationTitle,folder:folderName,message:messageStoragePath?"Texto extenso enviado":prompt,messageStoragePath:messageStoragePath||undefined,history:previous,attachments,replyRequestId:selectedReply?.requestId,modelChoice,outputMode:outputMode || (parseSlash(prompt).command==="pdf" || (parseSlash(prompt).command==="varredura" && /\bpdf\b/i.test(prompt))?"pdf":"") || (/\b(?:gerar|gere|crie|criar|faça|fazer|mande|enviar|envie|relatório|relatorio)\b/i.test(prompt) && /\bpdf\b/i.test(prompt) ? "pdf" : "")}})});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||"Não consegui iniciar a consulta.");
       if(editRequest){
@@ -936,7 +943,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
     } catch(e) {
       setError(e.message||"Não consegui iniciar a consulta.");
       setMessages(old=>old.filter(m=>m!==userMessage));
-      setText(prompt);setSlash("");setFiles(upload);setJobStarted(null);setBusy(false);
+      setText(prompt);setSlash("");setFiles(upload);setReplyTo(selectedReply);setJobStarted(null);setBusy(false);
     }
   }
 
@@ -958,7 +965,7 @@ export default function ArthurChat({ initialFolder = FOLDERS[0], lockFolder = fa
             await fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({id:job.id,action:"expire"})});
             timer=setTimeout(poll,1500);return;
           }
-          setJobStarted(previous=>previous||job.iniciado_em||job.criado_em);setActiveJob(job.id);setActiveScan(parseSlash(job.payload?.message||"").command==="varredura");setBusy(true);reportProgress(job.progresso);
+          setJobStarted(previous=>previous||job.iniciado_em||job.criado_em);setActiveJob(job.id);setActiveScan(chatCommand(job.payload?.message||"").command==="varredura");setBusy(true);reportProgress(job.progresso);
           if(job.status==="queued") void fetch("/api/chat-jobs",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({id:job.id,action:"resume"})});
           timer=setTimeout(poll,2000);return;
         }
@@ -1134,13 +1141,16 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
                 {message.role === "assistant" && <ResponseThinking meta={{...(responseMeta[message.requestId] || {}),...(message.seconds!=null?{seconds:message.seconds}:{})}} />}
                 {artworkResult && <div className="report-heading"><span>📋</span><strong>PARECER DA CONFERÊNCIA</strong><small>Arthur · Revisão técnica</small></div>}
                 {artworkFailure && <div className="report-heading failure-heading"><span>⚠️</span><strong>CONSULTA NÃO CONCLUÍDA · SEM PARECER</strong></div>}
+                {message.replyTo && <button type="button" className="reply-preview" onClick={()=>{
+                  followBottom.current=false;setFindTarget(null);setJumpRequest(message.replyTo.requestId);
+                }}><strong>↩ Arthur</strong><span>{message.replyTo.preview}</span></button>}
                 <div className="chat-find-content">{message.role==="assistant" && String(message.content||"").startsWith("**Backup · Backup diário")
                   ? <BackupMessage content={message.content}/>
                   : message.role === "assistant" ? renderAssistantText(artworkFailure ? artworkDisplayContent(message.content) : message.content, /gr[aá]fic|barras|colunas|visualiza[cç][aã]o|plotar/i.test(previousPrompts[index] || "")) : (()=>{const parsed=parseSlash(message.content);return parsed.command?<><CommandBadge name={parsed.command}/> {parsed.request}</>:(artworkFailure ? artworkDisplayContent(message.content) : message.content);})()}</div>{message.attachments?.length ? <AttachmentPreviews files={message.attachments} /> : message.fileName ? <div className="file-name">📎 {message.fileName}</div> : null}
                 {message.role === "assistant" && message.requestId && !message.requestId.startsWith("acao:") && <AcaoContextual requestId={message.requestId} />}
                 {message.role === "assistant" && message.pdf && <PdfReportAttachment file={message.pdf} />}
-                {message.role==="assistant" && parseSlash(previousPrompts[index]||"").command==="varredura" && <ScanDownload id={message.requestId} query={previousPrompts[index]||""} />}
-                {message.role === "assistant" && message.requestId && <ResponseControls content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
+                {message.role==="assistant" && chatCommand(previousPrompts[index]||"").command==="varredura" && <ScanDownload id={message.requestId} query={previousPrompts[index]||""} />}
+                {message.role === "assistant" && message.requestId && <ResponseControls onReply={busy || switching ? undefined : ()=>selectReply(message)} content={message.content} outputMode={message.outputMode} conversationId={conversationId} requestId={message.requestId} onPdf={pdf=>setMessages(old=>old.map(m=>m.requestId===message.requestId && m.role==="assistant"?{...m,pdf,outputMode:"pdf"}:m))} meta={responseMeta[message.requestId] || {}} onChange={(patch) => updateResponseMeta(message.requestId, conversationId, patch)} />}
               </div>
               </div>;
             })}
@@ -1161,11 +1171,12 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
             </button>}
             {files.length > 0 && <AttachmentPreviews files={files} onRemove={removeFile} disabled={busy || switching} />}
             <div className="composer-box" style={{position:"relative"}}>
+            {replyTo && <div className="reply-composer"><div className="reply-preview"><strong>↩ Respondendo a Arthur</strong><span>{replyTo.preview}</span></div><button type="button" aria-label="Remover referência" onClick={()=>{setReplyTo(null);composerInput.current?.focus();}}>×</button></div>}
             <div style={{position:"relative"}}>
             {slashMatch&&slashItems.length>0&&<SlashPicker query={slashMatch[1]} index={slashIndex} onChoose={chooseSlash} onHover={setSlashIndex}/>}
             {slash&&<div style={{marginBottom:6}}><CommandBadge name={slash} onRemove={()=>{setSlash("");setOutputMode("");}}/></div>}
             <div className="voice-input">
-            <textarea value={text} onPaste={async (e)=>{
+            <textarea ref={composerInput} value={text} onPaste={async (e)=>{
               if(busy || switching) return;
               const pasted=Array.from(e.clipboardData?.files||[]);
               if(!pasted.length)return;
@@ -1197,7 +1208,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               <button type="button" className={"voice-button " + (listening ? "recording" : "")} aria-label={listening ? "Parar gravação" : "Gravar e transcrever"} title={listening ? "Parar gravação" : "Gravar e transcrever"} aria-pressed={listening} disabled={busy || switching || transcribing || micStarting} onClick={toggleMicrophone}>
                 {listening ? <span aria-hidden="true">■</span> : <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>}
               </button>
-              <button type="button" className={"send-button "+(busy?"stop-button":"")} aria-label={busy?"Parar e editar":"Enviar mensagem"} title={busy?"Parar e editar":"Enviar mensagem"} onClick={()=>busy?void stopAndEdit():void send()} disabled={busy?!activeJob:preparingFiles||switching||listening||transcribing||micStarting||(!text.trim()&&!files.length)}>
+              <button type="button" className={"send-button "+(busy?"stop-button":"")} aria-label={busy?"Parar e editar":"Enviar mensagem"} title={busy?"Parar e editar":"Enviar mensagem"} onClick={()=>busy?void stopAndEdit():void send()} disabled={busy?!activeJob:preparingFiles||switching||listening||transcribing||micStarting||(!text.trim()&&!files.length&&!slash)}>
                 {busy?<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor"/></svg>:<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>}
               </button>
             </div>

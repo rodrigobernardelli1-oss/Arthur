@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import {supplierCategories} from "../lib/supplier-registry.mjs";
 import { supabase } from "../lib/supabase";
 
 const labels = {
@@ -9,9 +10,11 @@ const labels = {
   registrar_setor: "Registrar no setor",
   atualizar_setor: "Atualizar registro do setor",
   excluir_financeiro: "Cancelar lançamento financeiro",
-  excluir_setor: "Excluir registro do setor"
+  excluir_setor: "Excluir registro do setor",
+  salvar_padrao:"Salvar padrão",
+  salvar_fornecedor:"🚚 Cadastro de fornecedor"
 };
-const fields = {setor:"Setor",referencia:"Referência",descricao:"Descrição",tipo:"Tipo",favorecido:"Favorecido",documento:"Documento",valor:"Valor",vencimento:"Vencimento",data:"Data",banco:"Banco",forma:"Forma",status:"Status",detalhes:"Detalhes",registro_id:"ID do registro"};
+const fields = {setor:"Setor",referencia:"Referência",descricao:"Descrição",tipo:"Tipo",favorecido:"Favorecido",documento:"Documento",valor:"Valor",vencimento:"Vencimento",data:"Data",banco:"Banco",forma:"Forma",status:"Status",detalhes:"Detalhes",registro_id:"ID do registro",nome:"Nome",razao_social:"Razão social ou nome fantasia",cnpj:"CNPJ",categoria:"Categoria",escopo:"Escopo"};
 function display(key, value) {
   if (key==="valor" && typeof value==="number") return value.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
   if (["data","vencimento"].includes(key) && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split("-").reverse().join("/");
@@ -19,8 +22,28 @@ function display(key, value) {
 }
 const box = {border:"1px solid #8886",borderRadius:12,padding:14,margin:"10px 0",fontSize:14};
 const button = {border:"1px solid #8887",borderRadius:8,padding:"8px 12px",cursor:"pointer",font:"inherit"};
-export function PropostasArthur({requestId, compact=false, onDecided}) {
+const supplierFields=["nome","razao_social","cnpj","categoria"];
+
+async function verifyDecision(item,result){
+  const table=result?.tabela;
+  if(!table||!result?.id)throw new Error("A confirmação foi recebida, mas a releitura do registro ficou pendente.");
+  const columns=table==="financeiro_lancamentos"?"id,status,valor": "id";
+  const {data,error}=await supabase.from(table).select(columns).eq("id",result.id).maybeSingle();
+  const removed=item.acao==="excluir_setor";
+  if(error || (removed?!!data:!data) || (item.acao==="excluir_financeiro"&&data?.status!=="cancelado"))
+    throw new Error("Não consegui conferir a alteração no banco. Use a mesma confirmação para tentar reler.");
+  if(item.acao==="baixar_financeiro" && !["pago","recebido"].includes(data?.status))
+    throw new Error("A baixa precisa de conferência. O movimento ainda não aparece liquidado.");
+  if(item.acao==="baixar_financeiro" && result.parcial && result.titulo_id){
+    const {data:title,error:titleError}=await supabase.from(table).select("valor").eq("id",result.titulo_id).maybeSingle();
+    if(titleError || !title)throw new Error("Não consegui conferir o saldo do título após a baixa.");
+  }
+}
+
+export function PropostasArthur({requestId, compact=false, onDecided, actionIds}) {
   const [items,setItems]=useState([]), [busy,setBusy]=useState(""), [error,setError]=useState("");
+  const [editing,setEditing]=useState({});
+  const deciding=useRef(false);
   useEffect(()=>{
     let active=true;
     if (!requestId) return;
@@ -30,17 +53,24 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
       });
     return ()=>{active=false;};
   },[requestId]);
-  async function decide(id, confirm, resume=false) {
-    if (busy) return;
+  async function decide(id, confirm) {
+    if (deciding.current) return;
+    deciding.current=true;
     setBusy(id); setError("");
     const item=items.find(x=>x.id===id);
     try {
       const payment=confirm && (item?.acao==="baixar_financeiro" || !!item?.dados?.baixa_documentada);
-      const rpc=payment ? (item?.acao==="baixar_financeiro" ? "arthur_confirmar_baixa_v2" : "arthur_confirmar_pagamento") :
+      const registry=["salvar_padrao","salvar_fornecedor"].includes(item?.acao);
+      const rpc=registry ? "arthur_confirmar_cadastro" : payment ? (item?.acao==="baixar_financeiro" ? "arthur_confirmar_baixa_v2" : "arthur_confirmar_pagamento") :
         ["excluir_financeiro","excluir_setor"].includes(item?.acao) ? "arthur_decidir_exclusao" : "arthur_decidir_acao";
-      const {data,error}=await supabase.rpc(rpc,payment ? {p_id:id} : {p_id:id,p_confirmar:confirm});
+      const args=registry?{p_id:id,p_confirmar:confirm,p_edicao:editing[id]||{}}:
+        payment?{p_id:id}:{p_id:id,p_confirmar:confirm};
+      const {data,error}=await supabase.rpc(rpc,args);
       if (error) throw error;
       if (!data?.status) throw new Error("Não consegui confirmar a alteração.");
+      if(confirm && data.status==="confirmada" && (registry || !item.dados?.baixa_documentada || data.resultado?.baixa_concluida)){
+        await verifyDecision(item,data.resultado);
+      }
       setItems(old=>old.map(x=>x.id===id?{...x,status:data.status,resultado:data.resultado,
         baixaConcluida:!!data.resultado?.baixa_concluida}:x));
       if (payment && data.status==="confirmada" && data.mensagem) {
@@ -58,7 +88,7 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
       if(data.status!=="pendente") onDecided?.(data.status,id);
     } catch(e) {
       setError(e?.message || "Não foi possível concluir. Confira o financeiro antes de tentar novamente.");
-    } finally { setBusy(""); }
+    } finally { deciding.current=false;setBusy(""); }
   }
   async function removeRecord(id) {
     if (busy || !window.confirm("Excluir o registro criado por esta ação?")) return;
@@ -70,23 +100,38 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
     } catch(e) { setError(e.message || "Não consegui excluir o registro."); }
     finally { setBusy(""); }
   }
-  return items.length ? <div>{items.map(item=><div key={item.id} style={box}>
+  const visible=actionIds?items.filter(item=>actionIds.includes(item.id)):items;
+  return visible.length ? <div>{visible.map(item=><div key={item.id} style={box}>
     <strong>{item.dados?.baixa_documentada ? "Registrar e dar baixa no financeiro" : labels[item.acao] || "Ação"}</strong>
-    <dl style={{margin:"8px 0"}}>{Object.entries(item.dados||{}).filter(([k,v])=>k!=="registro_id" && fields[k] && v!=="" && v!=null).map(([k,v])=>
-      <div key={k} style={{display:"flex",gap:8,flexWrap:"wrap"}}><dt style={{opacity:.75}}>{k==="data" && item.acao==="baixar_financeiro" ? "Data do pagamento" : fields[k]}</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{k==="status" && item.dados?.baixa_documentada ? "Pago após confirmação" : display(k,v)}</dd></div>)}</dl>
+    {item.acao==="salvar_fornecedor" && !item.dados.fornecedor_id && item.status==="pendente" && <button type="button" style={{...button,marginLeft:8}}
+      aria-label={editing[item.id]?"Fechar edição de fornecedor":"Editar fornecedor"} title="Editar fornecedor"
+      onClick={()=>setEditing(old=>({...old,[item.id]:old[item.id]?null:Object.fromEntries(supplierFields.map(k=>[k,item.dados[k]||""]))}))}>✏️</button>}
+    {editing[item.id] && item.status==="pendente" && <div style={{display:"grid",gap:8,margin:"10px 0"}}>
+      {supplierFields.map(k=><label key={k} style={{display:"grid",gap:3}}>{fields[k]}
+        {k==="categoria"
+          ? <select aria-label={fields[k]} value={editing[item.id][k]} onChange={e=>{const value=e.target.value;setEditing(old=>({...old,[item.id]:{...old[item.id],[k]:value}}));}}>
+            <option value="">Selecione a categoria</option>{supplierCategories.map(c=><option key={c}>{c}</option>)}
+          </select>
+          : <input aria-label={fields[k]} value={editing[item.id][k]} inputMode={k==="cnpj"?"numeric":undefined} maxLength={k==="cnpj"?18:k==="nome"?120:160}
+              onChange={e=>{const value=e.target.value;setEditing(old=>({...old,[item.id]:{...old[item.id],[k]:value}}));}}/>}
+      </label>)}
+    </div>}
+    {item.acao==="salvar_padrao" && <details><summary>Revisar conteúdo do padrão</summary><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.dados.conteudo}</p></details>}
+    <dl style={{margin:"8px 0"}}>{Object.entries(item.dados||{}).filter(([k,v])=>k!=="registro_id" && fields[k] && (!editing[item.id] || !supplierFields.includes(k)) && (supplierFields.includes(k) || (v!=="" && v!=null))).map(([k,v])=>
+      <div key={k} style={{display:"flex",gap:8,flexWrap:"wrap"}}><dt style={{opacity:.75}}>{k==="data" && item.acao==="baixar_financeiro" ? "Data do pagamento" : fields[k]}</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{k==="status" && item.dados?.baixa_documentada ? "Pago após confirmação" : display(k,v||"A confirmar")}</dd></div>)}</dl>
     {item.dados?.parcial && <p>Baixa parcial · Valor pago {display("valor",item.dados.valor)}{item.dados.saldo_proposto!=null ? " · Saldo após baixa "+display("valor",item.dados.saldo_proposto) : ""}</p>}
     {item.dados?.data_assumida && <p>Data do pagamento sugerida. Confira antes de confirmar.</p>}
     {item.dados?.anexos?.length>0 && <p>Anexos · {item.dados.anexos.map(a=>a.nome).join(", ")}</p>}
     {item.dados?.baixa_documentada && <p>Pagamento em {display("data",item.dados.baixa_documentada.data)} · {item.dados.baixa_documentada.banco}</p>}
     {item.status==="pendente" ? <>
-      <p>{item.dados?.baixa_documentada ? "Confirmar a criação do título e a baixa com os dados acima?" : ["excluir_financeiro","excluir_setor"].includes(item.acao) ? "Deseja confirmar esta exclusão?" : "Deseja integrar esta alteração ao banco?"}</p>
+      <p>{item.dados?.baixa_documentada ? "Confirmar a criação do título e a baixa com os dados acima?" : ["excluir_financeiro","excluir_setor"].includes(item.acao) ? "Deseja confirmar esta exclusão?" : item.acao==="salvar_fornecedor" ? "Confira os dados do fornecedor antes de confirmar." : "Deseja integrar esta alteração ao banco?"}</p>
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-        <button type="button" style={{...button,background:"#2563eb",color:"white"}} disabled={!!busy} onClick={()=>decide(item.id,true)}>{busy===item.id?"Aguarde…" :["excluir_financeiro","excluir_setor"].includes(item.acao)?"Excluir":item.dados?.baixa_documentada?"Registrar e dar baixa":item.acao==="baixar_financeiro"?"Confirmar baixa":"Confirmar alteração"}</button>
+        <button type="button" style={{...button,background:"#2563eb",color:"white"}} disabled={!!busy} onClick={()=>decide(item.id,true)}>{busy===item.id?"Aguarde…" :["excluir_financeiro","excluir_setor"].includes(item.acao)?"Excluir":item.dados?.baixa_documentada?"Registrar e dar baixa":item.acao==="baixar_financeiro"?"Confirmar baixa":item.acao==="salvar_padrao"?"Salvar padrão":item.acao==="salvar_fornecedor"?(item.dados.fornecedor_id?"Vincular fornecedor":"Salvar fornecedor"):"Confirmar alteração"}</button>
         <button type="button" style={button} disabled={!!busy} onClick={()=>decide(item.id,false)}>{compact?"Não":"Não integrar"}</button>
       </div>
     </> : <div role="status">{item.status==="confirmada" ? (
       item.dados?.baixa_documentada && !item.baixaConcluida && !item.resultado?.baixa_concluida && !items.some(x=>x.dados?.origem_proposta===item.id && x.status==="confirmada")
-        ? <><p>Título registrado. Confira se a baixa foi concluída.</p><button type="button" style={button} disabled={!!busy} onClick={()=>decide(item.id,true,true)}>Conferir e concluir baixa</button></>
+        ? <><p>Título registrado. Confira se a baixa foi concluída.</p><button type="button" style={button} disabled={!!busy} onClick={()=>decide(item.id,true)}>Conferir e concluir baixa</button></>
         : <><span>{item.resultado?.excluido_em ? "Registro excluído ou cancelado." : "Alteração confirmada no banco."}</span>
           {!item.resultado?.excluido_em && !item.dados?.baixa_documentada && ["criar_financeiro","registrar_setor"].includes(item.acao) &&
             <div><button type="button" style={button} disabled={!!busy} onClick={()=>removeRecord(item.id)}>Excluir registro do banco</button></div>}</>
@@ -121,10 +166,10 @@ export function RegistrosSetor({setor}) {
 }
 
 export function AcaoContextual({requestId}) {
-  const [items,setItems]=useState([]), [open,setOpen]=useState(false), [done,setDone]=useState("");
+  const [items,setItems]=useState([]), [open,setOpen]=useState(""), [done,setDone]=useState("");
   const anchor=useRef(null), dialog=useRef(null);
   useEffect(()=>{
-    let live=true;setItems([]);setDone("");setOpen(false);
+    let live=true;setItems([]);setDone("");setOpen("");
     async function refresh(){
       if(!requestId)return;
       const {data,error}=await supabase.from("arthur_acoes_pendentes").select("id,acao,status,dados")
@@ -143,19 +188,30 @@ export function AcaoContextual({requestId}) {
     return ()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",key);};
   },[open]);
   const pending=items.filter(i=>i.status==="pendente");
-  const deletion=pending.some(i=>["excluir_financeiro","excluir_setor"].includes(i.acao));
+  const groups=[
+    {id:"operacao",items:pending.filter(i=>!["salvar_fornecedor","salvar_padrao"].includes(i.acao))},
+    {id:"padrao",items:pending.filter(i=>i.acao==="salvar_padrao"),label:"Salvar padrão para os próximos relatórios",title:"Confirmar padrão?"},
+    {id:"novo",items:pending.filter(i=>i.acao==="salvar_fornecedor"&&!i.dados.fornecedor_id),label:"🚚 Identifiquei um novo fornecedor. Deseja salvar?",title:"🚚 Confirmar cadastro de fornecedor?"},
+    {id:"vinculo",items:pending.filter(i=>i.acao==="salvar_fornecedor"&&i.dados.fornecedor_id),label:"🚚 Vincular ao cadastro de fornecedor",title:"🚚 Confirmar vínculo com fornecedor?"}
+  ];
+  const operation=groups[0];
+  const deletion=operation.items.some(i=>["excluir_financeiro","excluir_setor"].includes(i.acao));
+  operation.title=deletion?"Confirmar exclusão?":"Confirmar lançamento?";
+  operation.label=deletion?"Revisar exclusão no banco de dados":operation.items.some(i=>i.acao==="baixar_financeiro"||i.dados?.baixa_documentada)?"Confirmar pagamento no banco de dados":"Lançar informação no banco de dados";
+  const group=groups.find(g=>g.id===open);
   if(!pending.length && !done)return null;
   return <div ref={anchor} className="context-action">
-    {done ? <span role="status">{done==="confirmada"?"Alteração confirmada no banco.":"Proposta cancelada."}</span> :
-      <button type="button" className="context-action-link" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
-        {deletion?"Revisar exclusão no banco de dados":pending.some(i=>i.acao==="baixar_financeiro"||i.dados?.baixa_documentada)?"Confirmar pagamento no banco de dados":"Lançar informação no banco de dados"}
-      </button>}
-    {open && createPortal(<section ref={dialog} className="context-action-balloon" role="dialog" aria-modal="true" aria-label="Confirmar alteração no banco">
-      <div className="context-action-heading"><strong>{deletion?"Confirmar exclusão?":"Confirmar lançamento?"}</strong>
-        <button type="button" aria-label="Fechar confirmação" onClick={()=>setOpen(false)}>×</button></div>
-      <PropostasArthur requestId={requestId} compact onDecided={(status,id)=>{
+    {done && <span role="status">{done==="confirmada"?"Alteração conferida no banco.":"Proposta cancelada."}</span>}
+    {groups.filter(g=>g.items.length).map(g=><div key={g.id}>
+      <button type="button" className="context-action-link" aria-expanded={open===g.id} onClick={()=>setOpen(open===g.id?"":g.id)}>{g.label}</button>
+    </div>)}
+    {group?.items.length>0 && createPortal(<section ref={dialog} className="context-action-balloon" role="dialog" aria-modal="true" aria-label={group.title}>
+      <div className="context-action-heading"><strong>{group.title}</strong>
+        <button type="button" aria-label="Fechar confirmação" onClick={()=>setOpen("")}>×</button></div>
+      <PropostasArthur key={group.id} requestId={requestId} actionIds={group.items.map(i=>i.id)} compact onDecided={(status,id)=>{
         setItems(old=>old.map(i=>i.id===id?{...i,status}:i));
-        if(pending.length===1){setDone(status);setOpen(false);}
+        setDone(status);
+        if(group.items.length===1)setOpen("");
       }}/>
     </section>,document.body)}
     <style jsx global>{`

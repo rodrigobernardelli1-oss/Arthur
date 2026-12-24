@@ -63,3 +63,10 @@ html[data-theme="light"] .settings-alert.error,html[data-theme="light"] .inline-
   .mobile-compact-main>h2,.mobile-compact-main>.sub{display:none}
   .mobile-compact-main>.agent-layout{height:100%;min-height:0;max-height:none;flex:1}
 }
+
+.reply-preview{display:grid;gap:3px;min-width:0;max-width:100%;text-align:left;border:0;border-left:3px solid #4c9aff;border-radius:5px;background:#4284ed18;color:inherit;padding:7px 10px;margin:0 0 8px;font:inherit;font-size:13px}
+.reply-preview span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.reply-preview{cursor:pointer;width:100%;min-height:44px}
+.reply-composer{display:flex;align-items:center;gap:4px;margin:0 0 6px}
+.reply-composer .reply-preview{flex:1;margin:0}
+.reply-composer>button{width:44px;height:44px;border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;font-size:20px}

@@ -3,6 +3,7 @@ import { useState } from "react";
 import {supabase} from "../lib/supabase";
 
 const paths = {
+  reply: <path d="M10 8 4 14l6 6M4 14h10a6 6 0 0 0 0-12"/>,
   copy: <><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/></>,
   share: <><path d="M12 16V3m-5 5 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></>,
   pin: <><path d="m15 3 6 6-3 1-4 5-1 4-8-8 4-1 5-4z"/><path d="m9 15-6 6"/></>,
@@ -24,7 +25,7 @@ async function copyText(text) {
   field.select(); const ok = document.execCommand("copy"); field.remove();
   if (!ok) throw new Error("copy");
 }
-export default function ResponseControls({ content, meta = {}, onChange, outputMode, conversationId, requestId, onPdf }) {
+export default function ResponseControls({ content, meta = {}, onChange, outputMode, conversationId, requestId, onPdf, onReply }) {
   const [notice, setNotice] = useState("");
   async function copy() {
     try { await copyText(plain(content)); setNotice("Copiado"); }
@@ -57,7 +58,7 @@ export default function ResponseControls({ content, meta = {}, onChange, outputM
     }catch(e){setNotice(e.message||"Não consegui gerar o PDF.");}
   }
   const actions = [
-    ["copy", "Copiar mensagem", copy, false], ["share", "Compartilhar", share, false],
+    ["copy", "Copiar mensagem", copy, false], ["reply", "Responder a esta mensagem", onReply, false], ["share", "Compartilhar", share, false],
     ["pin", meta.pinned ? "Desafixar mensagem" : "Fixar mensagem", () => toggle("pinned"), !!meta.pinned],
     ["save", meta.saved ? "Remover dos salvos" : "Salvar mensagem", () => toggle("saved"), !!meta.saved],
     ["download", "Baixar resposta", download, false], ["pdf","Gerar arquivo PDF",downloadPdf,false]
@@ -65,7 +66,7 @@ export default function ResponseControls({ content, meta = {}, onChange, outputM
   return <div className="response-controls">
     <div className="response-actions" aria-label="Ações da resposta">
       
-      {actions.map(([icon, label, action, active]) => <button key={icon} type="button" title={label} aria-label={label} aria-pressed={icon === "pin" || icon === "save" ? active : undefined} className={active ? "selected" : ""} onClick={action}><Icon name={icon}/></button>)}
+      {actions.filter(([, , action]) => action).map(([icon, label, action, active]) => <button key={icon} type="button" title={label} aria-label={label} aria-pressed={icon === "pin" || icon === "save" ? active : undefined} className={active ? "selected" : ""} onClick={action}><Icon name={icon}/></button>)}
       {notice && <span className="response-notice" role="status">{notice}</span>}
     </div>
     <style jsx global>{`
