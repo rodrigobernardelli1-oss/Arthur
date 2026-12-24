@@ -35,7 +35,7 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
     const item=items.find(x=>x.id===id);
     try {
       const payment=confirm && (item?.acao==="baixar_financeiro" || !!item?.dados?.baixa_documentada);
-      const rpc=payment ? "arthur_confirmar_pagamento" :
+      const rpc=payment ? (item?.acao==="baixar_financeiro" ? "arthur_confirmar_baixa_v2" : "arthur_confirmar_pagamento") :
         ["excluir_financeiro","excluir_setor"].includes(item?.acao) ? "arthur_decidir_exclusao" : "arthur_decidir_acao";
       const {data,error}=await supabase.rpc(rpc,payment ? {p_id:id} : {p_id:id,p_confirmar:confirm});
       if (error) throw error;
@@ -73,6 +73,7 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
     <strong>{item.dados?.baixa_documentada ? "Registrar e dar baixa no financeiro" : labels[item.acao] || "Ação"}</strong>
     <dl style={{margin:"8px 0"}}>{Object.entries(item.dados||{}).filter(([k,v])=>k!=="registro_id" && fields[k] && v!=="" && v!=null).map(([k,v])=>
       <div key={k} style={{display:"flex",gap:8,flexWrap:"wrap"}}><dt style={{opacity:.75}}>{k==="data" && item.acao==="baixar_financeiro" ? "Data do pagamento" : fields[k]}</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{k==="status" && item.dados?.baixa_documentada ? "Pago após confirmação" : display(k,v)}</dd></div>)}</dl>
+    {item.dados?.parcial && <p>Baixa parcial · Valor pago {display("valor",item.dados.valor)}{item.dados.saldo_proposto!=null ? " · Saldo após baixa "+display("valor",item.dados.saldo_proposto) : ""}</p>}
     {item.dados?.data_assumida && <p>Data do pagamento sugerida. Confira antes de confirmar.</p>}
     {item.dados?.anexos?.length>0 && <p>Anexos · {item.dados.anexos.map(a=>a.nome).join(", ")}</p>}
     {item.dados?.baixa_documentada && <p>Pagamento em {display("data",item.dados.baixa_documentada.data)} · {item.dados.baixa_documentada.banco}</p>}
