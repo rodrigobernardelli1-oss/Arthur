@@ -36,3 +36,10 @@ test("duas parcelas com o mesmo valor e documentos diferentes permanecem distint
   const b={...a,documento:"1-3",id:2};
   assert.equal(mergeConfirmedPayments([], [a,b,{...b,id:3}]).length,2);
 });
+
+test("reconhece confirmação que aponta para comprovante sem inventar favorecido",()=>{
+ const text="Este já foi pago em dinheiro\nAbastecimento da Fiorino";
+ assert.equal(paymentNotice(text),true);
+ assert.equal(noticeDetails(text,null),null);
+ assert.equal(paymentNotice("Este ainda não foi pago"),false);
+});
