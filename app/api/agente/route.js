@@ -1,3 +1,4 @@
+import {extractFinancialDocuments} from "../../../lib/financial-document-extraction.mjs";
 import {paymentIdentity,matchPaymentTitles,describePaymentTitle} from "../../../lib/payment-title-identity.mjs";
 import {confirmedActionEvidence} from "../../../lib/confirmed-actions-evidence.js";
 import { currentPaymentStatus } from "../../../lib/financial-confirmed-status.js";
@@ -347,6 +348,13 @@ async function handleAgent(request, internalProgress = () => {}) {
 
     const body = await request.json();
     const preferredModel=selectedChatModel(body.modelChoice);
+    let financialPriority="openai";
+    if(body.folder===FOLDERS[0] && !preferredModel){
+      const {data:diagnostic}=await supabase.from("arthur_diagnosticos_financeiros")
+        .select("provedor_prioritario,atualizado_em").eq("usuario_id",authData.user.id).maybeSingle();
+      if(diagnostic && Date.now()-Date.parse(diagnostic.atualizado_em)<7*86400000)
+        financialPriority=diagnostic.provedor_prioritario;
+    }
     let message = typeof body.message === "string" ? body.message.trim() : "";
     if (body.messageStoragePath) {
       const path=String(body.messageStoragePath);
@@ -500,7 +508,7 @@ async function handleAgent(request, internalProgress = () => {}) {
     }
     writeDeclarations.push({
       type: "function", name: "propor_acao",
-      description: "Prepara uma proposta para confirmação do usuário. Para exclusão solicitada explicitamente, localize o registro exato e proponha excluir_financeiro ou excluir_setor com registro_id. Para pagamento, procure primeiro o lançamento financeiro atual e informe seu ID. Para outros setores, use registro operacional vinculado à referência.",
+      description: "Prepara uma proposta para confirmação do usuário. Para exclusão solicitada explicitamente, localize o registro exato e proponha excluir_financeiro ou excluir_setor com registro_id. Para pagamento, informe favorecido, vencimento, valor pago, data e documento quando disponíveis. O sistema localiza o ID internamente. Para outros setores, use registro operacional vinculado à referência.",
       parameters: {
         type: "object", additionalProperties: false, required: ["acao"],
         properties: {
@@ -510,7 +518,7 @@ async function handleAgent(request, internalProgress = () => {}) {
           tipo: { type: "string", enum: ["saldo_inicial","conta_pagar","conta_receber","salario","retirada","entrada_caixa","saida_caixa"] },
           valor: { type: "number" }, favorecido: { type: "string" }, documento: { type: "string" },
           vencimento: { type: "string" }, data: { type: "string" }, banco: { type: "string" }, forma: { type: "string" },
-          status: { type: "string" }, detalhes: { type: "string" }
+          status: { type: "string" }, detalhes: { type: "string" }, transacao_id: {type:"string"}, parcial:{type:"boolean"}
         }
       }, strict: false
     });
@@ -853,6 +861,59 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
       const historySaved=await saveTurn(answer);
       return json(200,{answer,historySaved});
     }
+    // Comprovantes são lidos individualmente e só geram propostas revisáveis.
+    const financialAttachments=attachments.length && folder===FOLDERS[0] &&
+      /\b(?:baixa|baixar|paguei|pagou|pagamento|pagamentos|comprovantes?|quitar|quitei)\b/i.test(normalizeAction(message)) &&
+      attachments.every(a=>["application/pdf","image/png","image/jpeg","image/webp"].includes(a.mimeType));
+    if(financialAttachments){
+      onProgress("Lendo os comprovantes e conferindo os títulos…");
+      const readings=await extractFinancialDocuments(attachments,{preferred:preferredModel?.provider||"openai",timeout:55000});
+      const rows=[];let offset=0,complete=false;
+      while(Date.now()<requestDeadline-10000){
+        const {data,error,count}=await supabase.from("financeiro_lancamentos")
+          .select("id,tipo,descricao,favorecido,documento,vencimento,valor,status,atualizado_em,titulo_origem_id,valor_original",{count:"exact"})
+          .is("titulo_origem_id",null).is("titulo_origem_id",null).in("status",["aberto","confirmado","pago","recebido"]).order("id").range(offset,offset+499);
+        if(error || count==null)break;
+        rows.push(...(data||[]));offset=rows.length;
+        if(offset>=count){complete=true;break;}
+        if(!data?.length)break;
+      }
+      const answers=[];
+      for(let i=0;i<readings.length;i++){
+        const reading=readings[i], e=reading.extraction, label=attachments[i].filename;
+        if(!e){answers.push("🔎 "+label+" · Não foi possível ler este arquivo.");continue;}
+        const summary=[e.favorecido,e.vencimento? "Vencimento "+e.vencimento.split("-").reverse().join("/"):"",
+          e.data_pagamento?"Pagamento "+e.data_pagamento.split("-").reverse().join("/"):"",
+          e.valor!=null?e.valor.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):""].filter(Boolean).join(" · ");
+        if(!e.confirmado || !e.favorecido || !e.data_pagamento || !e.valor){
+          answers.push("🔎 "+label+" · "+(summary||"Dados insuficientes")+" · Confirme os dados do pagamento antes da baixa.");continue;
+        }
+        if(!complete){answers.push("🔎 "+label+" · Consulta do financeiro incompleta.");continue;}
+        const due=e.vencimento?e.vencimento.split("-").reverse().join("/"):"";
+        const identity=paymentIdentity([e.favorecido,due?"vencimento "+due:"",e.documento?"documento "+e.documento:""].filter(Boolean).join(" "));
+        let candidates=matchPaymentTitles(rows,identity).filter(r=>["conta_pagar","salario","retirada"].includes(r.tipo));
+        if(candidates.length>1){
+          const byAmount=candidates.filter(r=>Number(r.valor)===e.valor || Number(r.valor_original)===e.valor);
+          if(byAmount.length===1)candidates=byAmount;
+        }
+        if(candidates.length!==1){
+          answers.push("🔎 "+label+" · "+(summary||"")+(candidates.length?" · Escolha o título:\n"+candidates.map(r=>"• "+describePaymentTitle(r)).join("\n"):" · Nenhum título compatível."));continue;
+        }
+        const row=candidates[0];
+        if(!["aberto","confirmado"].includes(row.status) || e.valor>Number(row.valor)){
+          answers.push("✅ "+label+" · Título já liquidado ou valor superior ao saldo. Confira o histórico de baixas.");continue;
+        }
+        const parcial=e.valor<Number(row.valor);
+        const outcome=await stageAction("baixar_financeiro",{registro_id:String(row.id),descricao:row.descricao,
+          favorecido:row.favorecido,vencimento:row.vencimento,documento:row.documento,valor:e.valor,data:e.data_pagamento,
+          banco:e.banco||"Não informado",transacao_id:e.transacao_id||"",parcial,saldo_proposto:Number((Number(row.valor)-e.valor).toFixed(2)),versao:row.atualizado_em},false);
+        answers.push((outcome.proposta_pendente?"🟡 ":"🔎 ")+label+" · "+describePaymentTitle(row)+
+          (parcial?" · Baixa parcial de "+e.valor.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):"")+
+          (outcome.proposta_pendente?" · Aguardando confirmação.":" · Não consegui preparar a baixa."));
+      }
+      const answer=answers.join("\n\n");
+      return json(200,{answer,historySaved:await saveTurn(answer)});
+    }
     const rawAction = normalizeAction(message);
     if (!attachments.length && !reportedPaymentIntent(message,todaySaoPaulo()) && !explicitActionRequest(message)) {
       const currentStatus=(folder===FOLDERS[0] || /\b(?:pagamento|pago|quitado|paguei|devendo)\b/.test(normalizedMessage)) ? await currentPaymentStatus(supabase,message,lookupTerms) : null;
@@ -978,7 +1039,7 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
       while(Date.now()<requestDeadline-10000){
         const {data,error,count}=await supabase.from("financeiro_lancamentos")
           .select("id,tipo,descricao,favorecido,documento,vencimento,valor,status,atualizado_em",{count:"exact"})
-          .in("status",["aberto","confirmado","pago","recebido"]).order("id").range(offset,offset+499);
+          .is("titulo_origem_id",null).in("status",["aberto","confirmado","pago","recebido"]).order("id").range(offset,offset+499);
         if(error || count==null)break;
         rows.push(...(data||[]));offset=rows.length;
         if(offset>=count){complete=true;break;}
@@ -992,7 +1053,7 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
       for(const line of paymentLines){
         const identity=paymentIdentity(line);
         const receiving=/^recebi\b/.test(normalizeAction(line));
-        const candidates=matchPaymentTitles(rows,identity).filter(r=>receiving?r.tipo==="conta_receber":["conta_pagar","salario","retirada"].includes(r.tipo));
+        const candidates=matchPaymentTitles(rows,{...identity,amount:identity.partial?null:identity.amount}).filter(r=>receiving?r.tipo==="conta_receber":["conta_pagar","salario","retirada"].includes(r.tipo));
         if(candidates.length!==1){
           results.push(candidates.length ? "🔎 "+line+" · Escolha o título pelo vencimento e valor:\n"+candidates.map(r=>"  • "+describePaymentTitle(r)).join("\n")
             : "🔎 "+line+" · Nenhum título compatível encontrado. Confira nome, vencimento ou documento.");
@@ -1002,14 +1063,14 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
         if(!["aberto","confirmado"].includes(row.status)){
           results.push("✅ "+describePaymentTitle(row)+" · Já consta liquidado.");continue;
         }
-        if(identity.partial){
-          results.push("🔎 "+describePaymentTitle(row)+" · Baixa parcial precisa de conferência antes do registro.");continue;
+        if(identity.partial && (!identity.amount || identity.amount>Number(row.valor))){
+          results.push("🔎 "+describePaymentTitle(row)+" · Informe um valor parcial válido.");continue;
         }
         const normalizedLine=normalizeAction(line);
         const bank=normalizedLine.match(/\b(cresol|cressol|nubank|infinity|infiniti|caixa|mercado pago|dinheiro|cheque)\b(?:\s+(pj|pf))?/);
         const date=reportedPaymentDate(line,todaySaoPaulo());
         const outcome=await stageAction("baixar_financeiro",{registro_id:String(row.id),descricao:row.descricao,
-          favorecido:row.favorecido,vencimento:row.vencimento,documento:row.documento,valor:Number(row.valor),data:date||todaySaoPaulo(),banco:bank?bank.slice(1).filter(Boolean).join(" ").toUpperCase():"Não informado",
+          favorecido:row.favorecido,vencimento:row.vencimento,documento:row.documento,valor:identity.partial?identity.amount:Number(row.valor),parcial:identity.partial && identity.amount<Number(row.valor),saldo_proposto:identity.partial?Number((Number(row.valor)-identity.amount).toFixed(2)):0,data:date||todaySaoPaulo(),banco:bank?bank.slice(1).filter(Boolean).join(" ").toUpperCase():"Não informado",
           data_assumida:!date,versao:row.atualizado_em},false);
         results.push(outcome.proposta_pendente ? "🟡 "+describePaymentTitle(row)+" · Aguardando confirmação da baixa."
           : "🔎 "+describePaymentTitle(row)+" · Não consegui preparar a proposta.");
@@ -1043,7 +1104,7 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
         const all=[];let offset=0,expected=null;
         while(Date.now()<requestDeadline-10000){
           let q=supabase.from("financeiro_lancamentos").select("id,tipo,descricao,favorecido,documento,vencimento,valor,status,atualizado_em",{count:"exact"});
-          q=filter(q).order("id").range(offset,offset+499);
+          q=filter(q).is("titulo_origem_id",null).order("id").range(offset,offset+499);
           const {data,error,count}=await q;
           if(error || count==null || (expected!==null && count!==expected))return {data:all,error:error||new Error("Consulta mudou durante a leitura")};
           expected=count;all.push(...(data||[]));offset=all.length;
@@ -1059,18 +1120,18 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
       const matches=lookupError ? [] : matchPaymentTitles(allTitles.data||[],{...identity,amount:null});
       const relevant=(matches||[]).filter(x=>/recebi/i.test(normalized) ? x.tipo==="conta_receber" : ["conta_pagar","salario","retirada"].includes(x.tipo));
       const open=relevant.filter(x=>["aberto","confirmado"].includes(x.status));
-      const exact=value ? open.filter(x=>Number(x.valor)===value) : open;
+      const exact=value ? open.filter(x=>Number(x.valor)===value || (identity.partial && value>0 && value<Number(x.valor))) : open;
       let answer;
       if (lookupError) answer="Não consegui consultar os lançamentos atuais. Nenhuma baixa foi feita. Confira a conexão do financeiro.";
       else if (!open.length && relevant.length) answer="Encontrei registros de "+term+", mas nenhum está aberto. Confira o histórico antes de criar outra baixa.";
       else if (!exact.length && relevant.length) answer="O valor informado difere do valor dos títulos encontrados:\n"+relevant.map(x=>"• "+describePaymentTitle(x)).join("\n")+"\nInforme o vencimento e se o pagamento foi parcial para conferir antes da baixa.";
       else if (!exact.length) answer="Não localizei um título atual compatível para "+term+" na consulta concluída. Informe documento ou valor para vincular o pagamento.";
-      else if (identity.partial) answer="A baixa parcial de "+term+" precisa ser conferida. Título encontrado:\n"+exact.map(x=>"• "+describePaymentTitle(x)).join("\n")+"\nInforme o valor pago e o saldo antes de confirmar.";
+      else if (identity.partial && !value) answer="Encontrei o título de "+term+". Informe o valor pago para preparar a baixa parcial.";
       else if (exact.length>1 || (open.length && relevant.some(x=>["pago","recebido"].includes(x.status)))) answer="Encontrei mais de um título para "+term+":\n"+relevant.map(x=>"• "+describePaymentTitle(x)+" · "+x.status).join("\n")+"\nQual destes vencimentos ou valores foi pago?";
       else {
         const row=exact[0];
         return prepareDirectAction("baixar_financeiro",{registro_id:String(row.id),descricao:row.descricao,
-          favorecido:row.favorecido,vencimento:row.vencimento,documento:row.documento,valor:Number(row.valor),data:date || now,banco:bank||"Não informado",data_assumida:!date,versao:row.atualizado_em},
+          favorecido:row.favorecido,vencimento:row.vencimento,documento:row.documento,valor:identity.partial ? value : Number(row.valor),parcial:identity.partial && value<Number(row.valor),saldo_proposto:identity.partial ? Number((Number(row.valor)-value).toFixed(2)) : 0,data:date || now,banco:bank||"Não informado",data_assumida:!date,versao:row.atualizado_em},
           "Encontrei "+describePaymentTitle(row)+". Confira os dados da baixa.",reportedPaymentIntent(message,todaySaoPaulo()));
       }
       return json(200,{answer,historySaved:await saveTurn(answer)});
@@ -1361,8 +1422,19 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
         ["Gemini", "gemini", googleKeys.length > 0, askGeminiDirect],
         ["Vercel AI Gateway", "gateway", Boolean(gatewayKey), askGateway]
       ].filter(([, name, enabled]) => enabled && !unavailableProviders.has(name));
-      const firstProvider=activeProvider||preferredModel?.provider;
+      const firstProvider=activeProvider||preferredModel?.provider||(folder===FOLDERS[0]?financialPriority:null);
       if (firstProvider) providers.sort((a,b) => Number(b[1] === firstProvider) - Number(a[1] === firstProvider));
+      if(folder===FOLDERS[0]){
+        const failures=[];
+        for(const [label,name,,ask] of providers){
+          const deadline=Math.min(requestDeadline-10000,Date.now()+85000);
+          if(Date.now()>=deadline)break;
+          const context={timeLeft:()=>deadline-Date.now(),signal:ms=>AbortSignal.timeout(Math.max(1000,Math.floor(ms)))};
+          try{const result=await ask(context);activeProvider=name;return {provider:name,result};}
+          catch(error){unavailableProviders.add(name);failures.push(label+": "+String(error?.message||"indisponível").slice(0,160));}
+        }
+        const error=new Error("Serviços de IA indisponíveis.");error.providerFailures=failures;throw error;
+      }
       return await new Promise((resolve, reject) => {
         let next = 0, running = 0, settled = false, timer;
         const controllers = new Set(), errors = [];
@@ -1567,8 +1639,9 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
           const sectors = ["producao","logistica","compras","comercial","auditoria","arte"];
           const types = ["saldo_inicial","conta_pagar","conta_receber","salario","retirada","entrada_caixa","saida_caixa"];
           const clean = (v, n=500) => typeof v === "string" ? v.trim().slice(0,n) : "";
-          const d = Object.fromEntries(["setor","registro_id","referencia","descricao","tipo","favorecido","documento","vencimento","data","banco","forma","status","detalhes"].map(k=>[k,clean(args[k],k==="detalhes"?3000:500)]));
+          const d = Object.fromEntries(["setor","registro_id","referencia","descricao","tipo","favorecido","documento","vencimento","data","banco","forma","status","detalhes","transacao_id"].map(k=>[k,clean(args[k],k==="detalhes"?3000:500)]));
           if (Number.isFinite(Number(args.valor)) && Number(args.valor)>0) d.valor = Number(args.valor);
+          if(args.parcial===true || /\bparcial(?:mente)?\b/i.test(normalizeAction(message)))d.parcial=true;
           const validDate = (v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
           let issue = !actions.includes(args.acao) || !validDate(d.data) || !validDate(d.vencimento) ? "Ação ou data inválida." : "";
           if (!issue && args.acao === "criar_financeiro" && (!types.includes(d.tipo) || !d.descricao || !d.valor)) issue = "Informe tipo, descrição e valor.";
@@ -1589,12 +1662,12 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
             // O modelo pode fornecer os dados comerciais sem conhecer o ID.
             const due=d.vencimento && /^\d{4}-\d\d-\d\d$/.test(d.vencimento) ? d.vencimento.split("-").reverse().join("/") : "";
             const identity=paymentIdentity([d.favorecido||d.descricao,due?"vencimento "+due:"",d.documento?"documento "+d.documento:""].filter(Boolean).join(" "));
-            identity.amount=Number(d.valor)>0?Number(d.valor):null;
+            identity.amount=d.parcial?null:(Number(d.valor)>0?Number(d.valor):null);
             const rows=[];let offset=0,complete=false;
             while(Date.now()<requestDeadline-10000){
               const {data,error,count}=await supabase.from("financeiro_lancamentos")
                 .select("id,tipo,descricao,favorecido,documento,vencimento,valor,status,atualizado_em",{count:"exact"})
-                .in("status",["aberto","confirmado","pago","recebido"]).order("id").range(offset,offset+499);
+                .is("titulo_origem_id",null).in("status",["aberto","confirmado","pago","recebido"]).order("id").range(offset,offset+499);
               if(error || count==null)break;
               rows.push(...(data||[]));offset=rows.length;
               if(offset>=count){complete=true;break;}
@@ -1606,13 +1679,13 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
               "Há títulos possíveis. Peça a escolha pelo vencimento e valor: "+candidates.map(describePaymentTitle).join("; ") :
               "Não localizei título compatível. Confira nome, vencimento, valor ou documento.";
             else if(!["aberto","confirmado"].includes(candidates[0].status))issue="O título encontrado já consta liquidado. Não crie outra baixa.";
-            else {d.registro_id=String(candidates[0].id);d.valor=Number(candidates[0].valor);}
+            else {d.registro_id=String(candidates[0].id);d.valor ||= Number(candidates[0].valor);}
           }
           if (!issue && args.acao === "baixar_financeiro") {
-            if (!/^\d+$/.test(d.registro_id) || !d.data || !d.banco || !d.valor) issue = "Informe ID, valor, data e banco da baixa.";
+            if (!/^\d+$/.test(d.registro_id) || !d.data || !d.banco || !d.valor) issue = "Informe favorecido, valor, data e banco da baixa.";
             else {
               const {data: row, error} = await supabase.from("financeiro_lancamentos").select("id,tipo,descricao,favorecido,valor,status,atualizado_em").eq("id",Number(d.registro_id)).maybeSingle();
-              if (error || !row || !["aberto","confirmado"].includes(row.status) || Number(row.valor)!==d.valor) issue = "Título atual indisponível, já baixado ou valor divergente. Confira antes.";
+              if (error || !row || !["aberto","confirmado"].includes(row.status) || (Number(row.valor)!==d.valor && !(d.parcial && d.valor>0 && d.valor<Number(row.valor)))) issue = "Título atual indisponível, já baixado ou valor divergente. Confira antes.";
               else {
                 d.descricao = row.descricao + (row.favorecido ? " · " + row.favorecido : "");
                 d.versao = row.atualizado_em;
