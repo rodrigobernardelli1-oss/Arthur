@@ -53,7 +53,7 @@ begin
  end if;
  k:=case when nullif(trim(d->>'transacao_id'),'') is not null
    then 'tx:'||lower(trim(d->>'transacao_id'))
-   else 'dados:'||dt::text||':'||v::text||':'||lower(coalesce(trim(bank),'')) end;
+   else 'dados:'||dt::text||':'||to_char(v,'FM999999999999999990.00')||':'||lower(coalesce(trim(bank),'')) end;
  select * into b from public.arthur_baixas_financeiro where titulo_id=f.id and chave=k;
  if found then
    result:=jsonb_build_object('tabela','financeiro_lancamentos','id',b.movimento_id,
@@ -109,4 +109,15 @@ end;
 $$;
 revoke all on function public.arthur_confirmar_baixa_v2(uuid) from public,anon;
 grant execute on function public.arthur_confirmar_baixa_v2(uuid) to authenticated;
+create table if not exists public.arthur_diagnosticos_financeiros (
+ usuario_id uuid primary key references auth.users(id) on delete cascade,
+ provedor_prioritario text not null check(provedor_prioritario in ('openai','gemini')),
+ resultado jsonb not null, atualizado_em timestamptz not null default now()
+);
+alter table public.arthur_diagnosticos_financeiros enable row level security;
+revoke all on public.arthur_diagnosticos_financeiros from anon,authenticated;
+grant select,insert,update on public.arthur_diagnosticos_financeiros to authenticated;
+drop policy if exists arthur_diagnostico_proprio on public.arthur_diagnosticos_financeiros;
+create policy arthur_diagnostico_proprio on public.arthur_diagnosticos_financeiros
+ for all to authenticated using(usuario_id=auth.uid()) with check(usuario_id=auth.uid());
 commit;
