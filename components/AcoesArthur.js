@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { supabase } from "../lib/supabase";
 
 const labels = {
@@ -121,7 +122,7 @@ export function RegistrosSetor({setor}) {
 
 export function AcaoContextual({requestId}) {
   const [items,setItems]=useState([]), [open,setOpen]=useState(false), [done,setDone]=useState("");
-  const anchor=useRef(null);
+  const anchor=useRef(null), dialog=useRef(null);
   useEffect(()=>{
     let live=true;setItems([]);setDone("");setOpen(false);
     async function refresh(){
@@ -136,7 +137,7 @@ export function AcaoContextual({requestId}) {
   },[requestId]);
   useEffect(()=>{
     if(!open)return;
-    function outside(e){if(!anchor.current?.contains(e.target))setOpen(false);}
+    function outside(e){if(!anchor.current?.contains(e.target) && !dialog.current?.contains(e.target))setOpen(false);}
     function key(e){if(e.key==="Escape"){setOpen(false);anchor.current?.querySelector("button")?.focus();}}
     document.addEventListener("pointerdown",outside);document.addEventListener("keydown",key);
     return ()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",key);};
@@ -149,22 +150,22 @@ export function AcaoContextual({requestId}) {
       <button type="button" className="context-action-link" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
         {deletion?"Revisar exclusão no banco de dados":pending.some(i=>i.acao==="baixar_financeiro"||i.dados?.baixa_documentada)?"Confirmar pagamento no banco de dados":"Lançar informação no banco de dados"}
       </button>}
-    {open && <section className="context-action-balloon" role="dialog" aria-label="Confirmar alteração no banco">
+    {open && createPortal(<section ref={dialog} className="context-action-balloon" role="dialog" aria-modal="true" aria-label="Confirmar alteração no banco">
       <div className="context-action-heading"><strong>{deletion?"Confirmar exclusão?":"Confirmar lançamento?"}</strong>
         <button type="button" aria-label="Fechar confirmação" onClick={()=>setOpen(false)}>×</button></div>
       <PropostasArthur requestId={requestId} compact onDecided={(status,id)=>{
         setItems(old=>old.map(i=>i.id===id?{...i,status}:i));
         if(pending.length===1){setDone(status);setOpen(false);}
       }}/>
-    </section>}
+    </section>,document.body)}
     <style jsx global>{`
       .context-action{position:relative;margin-top:12px;font-size:14px}
       .context-action-link{color:#4c9aff;font:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px;background:none;border:0;padding:0;cursor:pointer;text-align:left}
-      .context-action-balloon{position:absolute;z-index:50;top:calc(100% + 7px);left:0;width:min(390px,100%);box-sizing:border-box;background:#25272e;color:#f3f4f6;border:1px solid #7777;border-radius:14px;box-shadow:0 10px 30px #0004;padding:14px}
+      .context-action-balloon{position:fixed;z-index:1000;top:50%;left:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 24px));max-height:85dvh;overflow:auto;box-sizing:border-box;background:#25272e;color:#f3f4f6;border:1px solid #7777;border-radius:14px;box-shadow:0 10px 30px #0004;padding:14px}
       html[data-theme="light"] .context-action-balloon{background:#fff;color:#24252b}
       .context-action-heading{display:flex;align-items:center;justify-content:space-between}
       .context-action-heading button{border:0;background:transparent;color:inherit;font-size:20px;cursor:pointer}
-      @media(max-width:600px){.context-action-balloon{position:relative;top:auto;margin-top:8px;width:100%}}
+      @media(max-width:600px){.context-action-balloon{width:calc(100vw - 24px)}}
     `}</style>
   </div>;
 }
