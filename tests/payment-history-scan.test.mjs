@@ -41,18 +41,21 @@ function mock(data){
   constructor(t){this.t=t;this.filters=[];}
   select(){return this} eq(k,v){this.filters.push(r=>r[k]===v);return this}
   in(k,v){this.filters.push(r=>v.includes(r[k]));return this}
-  or(){return this} order(){return this}
-  range(a,b){const rows=(data[this.t]||[]).filter(r=>this.filters.every(f=>f(r)));return Promise.resolve({data:rows.slice(a,b+1),count:rows.length,error:null})}
+  lt(k,v){this.filters.push(r=>r[k]<v);return this}
+  or(){return this}
+  order(k,{ascending=true}={}){this.orderBy=k;this.ascending=ascending;return this}
+  range(a,b){const rows=(data[this.t]||[]).filter(r=>this.filters.every(f=>f(r)))
+    .sort((x,y)=>(this.ascending?1:-1)*String(x[this.orderBy]).localeCompare(String(y[this.orderBy]),"en",{numeric:true}));return Promise.resolve({data:rows.slice(a,b+1),count:rows.length,error:null})}
   insert(row){writes.push(row);return Promise.resolve({error:null})}
  }
  return {from:t=>new Query(t),rpc:async()=>({data:{status:"confirmada"},error:null}),writes};
 }
 test("varre além da primeira página e inclui despesas diversas",async()=>{
  const db=mock({financeiro_lancamentos:[{id:1,tipo:"conta_pagar",favorecido:"Posto Central",valor:200,status:"pago",data_movimento:"2026-12-18"}],
-  arthur_mensagens:Array.from({length:121},(_,i)=>({id:i+1,usuario_id:"u",papel:"user",conteudo:i===120?"pago Ateliê Fabiana":"vou pagar depois",criado_em:"2026-12-18T15:00:00Z"})),
+  arthur_mensagens:Array.from({length:421},(_,i)=>({id:i+1,usuario_id:"u",papel:"user",conteudo:i===0?"pago Ateliê Fabiana":"vou pagar depois",criado_em:"2026-12-18T15:00:00Z"})),
   retiradas:[{id:1,data:"2026-12-18",favorecido:"Rodrigo",valor:50}]});
  const result=await scanPaymentHistory(db,"u",paymentHistoryIntent("Quais pagamentos fiz em 18/12/2026?",today));
- assert.equal(result.complete,true);assert.equal(result.mentions.length,1);assert.equal(result.rows.length,2);
+ assert.equal(result.complete,true);assert.equal(result.coverage.find(r=>r.table==="arthur_mensagens").read,421);assert.equal(result.mentions.length,1);assert.equal(result.rows.length,2);
  assert.match(formatPaymentHistory(result),/Posto Central/);assert.match(formatPaymentHistory(result),/Ateliê Fabiana/);
 });
 test("baixa somente título único e preserva ambiguidade",async()=>{
