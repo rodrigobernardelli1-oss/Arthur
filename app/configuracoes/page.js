@@ -51,6 +51,8 @@ export default function Configuracoes() {
   const [hasUnreadUpdates, setHasUnreadUpdates] = useState(false);
 
   useEffect(() => {
+    const requested=new URLSearchParams(window.location.search).get("secao");
+    if(SECTIONS.some(([id])=>id===requested))setSection(requested);
     const saved = window.localStorage.getItem("arthur-theme");
     const initial = saved === "light" ? "light" : "dark";
     setTheme(initial);

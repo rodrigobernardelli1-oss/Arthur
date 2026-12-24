@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { supabase } from "../lib/supabase";
 import AccountMenu from "./AccountMenu";
-import { AREAS, preLink } from "../lib/pre-lancamentos";
 import PushSoundListener from "./PushSoundListener";
 import SupportChat from "./SupportChat";
 import { runSavedSync } from "../lib/sector-sync-store";
@@ -14,10 +13,12 @@ import BackgroundJobs from "./BackgroundJobs";
 import {useChristmasMode} from "../lib/christmas-mode";
 import {ChristmasAtmosphere,ChristmasBrand,ChristmasToggle} from "./ChristmasDecor";
 export const MODULOS = [
-  ["financeiro", "💲 Financeiro"], ["producao", "🏭 Produção e OS"], ["logistica", "🚚 Logística e Veículos"],
-  ["compras", "📦 Compras e Estoque"], ["comercial", "🤝 Comercial e Clientes"], ["auditoria", "📊 Auditoria e Balanços"],
-  ["agente", "🧑‍💼 Agente Arthur"], ["trafego-pago", "📣 Tráfego Pago"], ["configuracoes", "⚙️ Configurações"], ["arte", "🎨 Conferência Arte"],
+  ["financeiro","💲 Financeiro"],["producao","🏭 Produção e OS"],["logistica","🚚 Logística e Veículos"],
+  ["compras","📦 Compras e Estoque"],["comercial","🤝 Comercial e Clientes"],["auditoria","📊 Auditoria e Balanços"],
+  ["agente","💬 Chat"],["trafego-pago","📣 Tráfego Pago"],["configuracoes","⚙️ Configurações"],
+  ["arte","🎨 Conferência de Artes"],["memoria","🧠 Memória"],["backup","💾 Backup"]
 ];
+const NAVIGATION=MODULOS.filter(([key])=>["agente","memoria","backup"].includes(key));
 export default function Shell({ titulo, sub, children, mobileCompact = false }) {
   const {collapsed}=useSidebarLayout();
   const christmas=useChristmasMode();
@@ -40,12 +41,10 @@ export default function Shell({ titulo, sub, children, mobileCompact = false }) 
       <PushSoundListener />
       <SupportChat />
       <AccountMenu />
-      <nav className="menu arthur-navigation" aria-label="Módulos">
+      <nav className="menu arthur-navigation" aria-label="Navegação do Arthur">
         <div className="navigation-heading"><ChristmasBrand/><h1>Arthur 3.0</h1><ChristmasToggle enabled={christmas.enabled} onToggle={christmas.toggle}/><SidebarToggle/></div>
-        {mobileCompact&&<button type="button" className="navigation-folders" title="Abrir módulos e pastas" aria-label="Abrir módulos e pastas" onClick={()=>setSidebarCollapsed(false)}><span aria-hidden="true">▤</span><span className="navigation-label">Pastas e chats</span></button>}
-        <a href={preLink(AREAS.some(([k])=>path==="/"+k)?path.slice(1):null)} className={path==="/pre-lancamentos"?"on":""} title="Pré-lançamentos" aria-label="Pré-lançamentos"><span className="navigation-icon" aria-hidden="true">📥</span><span className="navigation-label">Pré-lançamentos</span></a>
-        {MODULOS.map(([k,n])=>{const split=n.indexOf(" ");return <a key={k} href={"/"+k} className={path==="/"+k?"on":""} title={n.slice(split+1)} aria-label={n.slice(split+1)}><span className="navigation-icon" aria-hidden="true">{n.slice(0,split)}</span><span className="navigation-label">{n.slice(split+1)}</span></a>;})}
-        <a href="/backup" className={path==="/backup"?"on":""} title="Backup" aria-label="Backup"><span className="navigation-icon" aria-hidden="true">💾</span><span className="navigation-label">Backup</span></a>
+        {mobileCompact&&<button type="button" className="navigation-folders" title="Abrir histórico de chats" aria-label="Abrir histórico de chats" onClick={()=>setSidebarCollapsed(false)}><span aria-hidden="true">▤</span><span className="navigation-label">Pastas e chats</span></button>}
+        {NAVIGATION.map(([k,n])=>{const split=n.indexOf(" ");return <a key={k} href={"/"+k} className={path==="/"+k?"on":""} title={n.slice(split+1)} aria-label={n.slice(split+1)}><span className="navigation-icon" aria-hidden="true">{n.slice(0,split)}</span><span className="navigation-label">{n.slice(split+1)}</span></a>;})}
         <BackgroundJobs />
         <SystemUpdateBanner />
       </nav>

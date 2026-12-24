@@ -24,6 +24,7 @@ export default function AccountMenu(){
  }
  return <div className="account-corner" ref={root}>
   {open&&<div className="account-popover"><strong>Conta Arthur</strong><small>{email||"Sessão atual"}</small>
+   <a href="/configuracoes">⚙ Configurações da conta</a>
    <button type="button" disabled={busy} onClick={()=>void logout()}>{busy?"Saindo…":"↪ Sair da conta"}</button>
    {error&&<small role="alert">{error}</small>}
   </div>}
@@ -34,7 +35,7 @@ export default function AccountMenu(){
    .account-corner{position:fixed;left:12px;bottom:max(10px,env(safe-area-inset-bottom));z-index:75;color:#f2f3f5;font-size:13px}
    .account-trigger,.account-popover button{border:1px solid #51545e;background:#262932;color:inherit;border-radius:10px;padding:8px 11px;cursor:pointer;font:inherit}
    .account-popover{position:absolute;left:0;bottom:calc(100% + 7px);min-width:210px;max-width:calc(100vw - 28px);padding:12px;background:#242730;border:1px solid #50535d;border-radius:12px;box-shadow:0 8px 28px #0005;display:grid;gap:8px}
-   .account-popover small{color:#c1c3cc;overflow-wrap:anywhere}.account-popover button{text-align:left}
+   .account-popover a{color:inherit;padding:6px 2px}.account-popover small{color:#c1c3cc;overflow-wrap:anywhere}.account-popover button{text-align:left}
    @media(max-width:760px){.account-corner{left:8px}.account-trigger{padding:6px 8px;font-size:11px}}
   `}</style>
  </div>;
