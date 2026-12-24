@@ -71,8 +71,9 @@ export function PropostasArthur({requestId, compact=false, onDecided}) {
   }
   return items.length ? <div>{items.map(item=><div key={item.id} style={box}>
     <strong>{item.dados?.baixa_documentada ? "Registrar e dar baixa no financeiro" : labels[item.acao] || "Ação"}</strong>
-    <dl style={{margin:"8px 0"}}>{Object.entries(item.dados||{}).filter(([k,v])=>fields[k] && v!=="" && v!=null).map(([k,v])=>
-      <div key={k} style={{display:"flex",gap:8,flexWrap:"wrap"}}><dt style={{opacity:.75}}>{fields[k]}</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{k==="status" && item.dados?.baixa_documentada ? "Pago após confirmação" : display(k,v)}</dd></div>)}</dl>
+    <dl style={{margin:"8px 0"}}>{Object.entries(item.dados||{}).filter(([k,v])=>k!=="registro_id" && fields[k] && v!=="" && v!=null).map(([k,v])=>
+      <div key={k} style={{display:"flex",gap:8,flexWrap:"wrap"}}><dt style={{opacity:.75}}>{k==="data" && item.acao==="baixar_financeiro" ? "Data do pagamento" : fields[k]}</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{k==="status" && item.dados?.baixa_documentada ? "Pago após confirmação" : display(k,v)}</dd></div>)}</dl>
+    {item.dados?.data_assumida && <p>Data do pagamento sugerida. Confira antes de confirmar.</p>}
     {item.dados?.anexos?.length>0 && <p>Anexos · {item.dados.anexos.map(a=>a.nome).join(", ")}</p>}
     {item.dados?.baixa_documentada && <p>Pagamento em {display("data",item.dados.baixa_documentada.data)} · {item.dados.baixa_documentada.banco}</p>}
     {item.status==="pendente" ? <>
