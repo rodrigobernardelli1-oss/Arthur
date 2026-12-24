@@ -568,13 +568,20 @@ async function handleAgent(request, internalProgress = () => {}) {
     }
 
     if(!attachments.length && userConfirmedPayment){
-      const date=reportedPaymentDate(originalMessage,todaySaoPaulo());
-      const details=noticeDetails(originalMessage,date);
-      if(details && (!date || date<=todaySaoPaulo())){
+      const declaredLines=originalMessage.split(/\n+/).map(line=>line.trim()).filter(Boolean);
+      if(declaredLines.length===1 && replySource && !noticeDetails(originalMessage,null)){
+        const referenced=paymentFromReference(replySource.conteudo,originalMessage);
+        if(referenced)declaredLines[0]=referenced;
+      }
+      const acknowledgements=[];
+      for(const line of declaredLines){
+        const date=reportedPaymentDate(line,todaySaoPaulo());
+        const details=noticeDetails(line,date);
+        if(!details || date && date>todaySaoPaulo())continue;
         const receipt=await savePaymentFact(details);
         if(receipt){
           const term=paymentIdentity(details.favorecido);
-          const inputIdentity=paymentIdentity(originalMessage);
+          const inputIdentity=paymentIdentity(line);
           const queryNames=term.words.filter(word=>word.length>=4);
           const prefilter=queryNames.map(word=>"favorecido.ilike.%"+escapeFilter(word)+"%,descricao.ilike.%"+escapeFilter(word)+"%").join(",");
           let found=[];
@@ -613,9 +620,13 @@ async function handleAgent(request, internalProgress = () => {}) {
           const answer=memoryStatus([receipt])+(result?.saved?"\n\nMovimento vinculado ao título no Financeiro.":
             found.length>1?"\n\nSeu pagamento ficou confirmado. Há mais de uma parcela compatível para vincular.":
             "\n\nA declaração ficou salva no histórico de pagamentos.");
-          return json(200,{answer,historySaved:await saveTurn(answer,{skipArt:true,skipSupplier:true})});
+          acknowledgements.push(answer);
+          continue;
         }
-        const answer="Recebi sua confirmação de pagamento, mas não consegui salvar na Memória. A mensagem ficou no chat.";
+        acknowledgements.push("Recebi sua confirmação de "+details.favorecido+", mas houve uma falha ao salvar na Memória. A mensagem ficou no chat.");
+      }
+      if(acknowledgements.length){
+        const answer=acknowledgements.join("\n\n");
         return json(200,{answer,historySaved:await saveTurn(answer,{skipArt:true,skipSupplier:true})});
       }
     }
