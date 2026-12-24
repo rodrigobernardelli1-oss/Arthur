@@ -970,6 +970,53 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
       }
     }
     const paymentStart = /^(?:eu )?(?:paguei|quitei|recebi|pago|paga|pagou|pafuei|(?:ja )?(?:esta|estava) (?:pago|paga)|(?:ja )?(?:pago|paga))\b/;
+    // Cada linha de pagamento é conferida separadamente. Nenhuma baixa ocorre aqui.
+    const paymentLines=message.split(/\n/).map(l=>l.trim().replace(/^[-•]\s*/,"")).filter(Boolean);
+    if (!attachments.length && paymentLines.length>1 && paymentLines.length<=10 &&
+        paymentLines.every(l=>paymentStart.test(normalizeAction(l)) && reportedPaymentIntent(l,todaySaoPaulo()))) {
+      const rows=[];let offset=0,complete=false;
+      while(Date.now()<requestDeadline-10000){
+        const {data,error,count}=await supabase.from("financeiro_lancamentos")
+          .select("id,tipo,descricao,favorecido,documento,vencimento,valor,status,atualizado_em",{count:"exact"})
+          .in("status",["aberto","confirmado","pago","recebido"]).order("id").range(offset,offset+499);
+        if(error || count==null)break;
+        rows.push(...(data||[]));offset=rows.length;
+        if(offset>=count){complete=true;break;}
+        if(!data?.length)break;
+      }
+      if(!complete){
+        const answer="Não consegui concluir a consulta dos títulos. Nenhuma baixa foi preparada.";
+        return json(200,{answer,historySaved:await saveTurn(answer)});
+      }
+      const results=[];
+      for(const line of paymentLines){
+        const identity=paymentIdentity(line);
+        const receiving=/^recebi\b/.test(normalizeAction(line));
+        const candidates=matchPaymentTitles(rows,identity).filter(r=>receiving?r.tipo==="conta_receber":["conta_pagar","salario","retirada"].includes(r.tipo));
+        if(candidates.length!==1){
+          results.push(candidates.length ? "🔎 "+line+" · Escolha o título pelo vencimento e valor:\n"+candidates.map(r=>"  • "+describePaymentTitle(r)).join("\n")
+            : "🔎 "+line+" · Nenhum título compatível encontrado. Confira nome, vencimento ou documento.");
+          continue;
+        }
+        const row=candidates[0];
+        if(!["aberto","confirmado"].includes(row.status)){
+          results.push("✅ "+describePaymentTitle(row)+" · Já consta liquidado.");continue;
+        }
+        if(identity.partial){
+          results.push("🔎 "+describePaymentTitle(row)+" · Baixa parcial precisa de conferência antes do registro.");continue;
+        }
+        const normalizedLine=normalizeAction(line);
+        const bank=normalizedLine.match(/\b(cresol|cressol|nubank|infinity|infiniti|caixa|mercado pago|dinheiro|cheque)\b(?:\s+(pj|pf))?/);
+        const date=reportedPaymentDate(line,todaySaoPaulo());
+        const outcome=await stageAction("baixar_financeiro",{registro_id:String(row.id),descricao:row.descricao,
+          favorecido:row.favorecido,vencimento:row.vencimento,documento:row.documento,valor:Number(row.valor),data:date||todaySaoPaulo(),banco:bank?bank.slice(1).filter(Boolean).join(" ").toUpperCase():"Não informado",
+          data_assumida:!date,versao:row.atualizado_em},false);
+        results.push(outcome.proposta_pendente ? "🟡 "+describePaymentTitle(row)+" · Aguardando confirmação da baixa."
+          : "🔎 "+describePaymentTitle(row)+" · Não consegui preparar a proposta.");
+      }
+      const answer=results.join("\n\n");
+      return json(200,{answer,historySaved:await saveTurn(answer)});
+    }
     const previousUser = [...history].reverse().find(m=>m.role==="user")?.content || "";
     const paymentMessage = /[?]/.test(message) || /\b(?:nao|nunca|amanha|vou|irei|devo)\b/.test(rawAction) ? "" : paymentStart.test(rawAction) || /\b(?:pagou|apgou|quitou|pago|paga)$/.test(rawAction) ? message
       : paymentStart.test(normalizeAction(previousUser)) && /^(?:foi |pela? |no |na |via )?(?:nubank|cresol|cressol|infinity|infiniti|caixa|mercado pago|dinheiro|cheque)\b/i.test(rawAction)
@@ -1009,25 +1056,22 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
       const identity=paymentIdentity(paymentMessage);
       const allTitles=await readMatches(q=>q.in("status",["aberto","confirmado","pago","recebido"]));
       const lookupError=allTitles.error;
-      const matches=lookupError ? [] : matchPaymentTitles(allTitles.data||[],identity);
+      const matches=lookupError ? [] : matchPaymentTitles(allTitles.data||[],{...identity,amount:null});
       const relevant=(matches||[]).filter(x=>/recebi/i.test(normalized) ? x.tipo==="conta_receber" : ["conta_pagar","salario","retirada"].includes(x.tipo));
       const open=relevant.filter(x=>["aberto","confirmado"].includes(x.status));
       const exact=value ? open.filter(x=>Number(x.valor)===value) : open;
       let answer;
       if (lookupError) answer="Não consegui consultar os lançamentos atuais. Nenhuma baixa foi feita. Confira a conexão do financeiro.";
       else if (!open.length && relevant.length) answer="Encontrei registros de "+term+", mas nenhum está aberto. Confira o histórico antes de criar outra baixa.";
-      else if (!exact.length && !relevant.length && value>0 && reportedPaymentIntent(message,todaySaoPaulo()) && term.length>=4 && !/^(?:cupom fiscal|boleto|comprovante|pagamento|nota fiscal|posto|gasolina|combust[ií]vel|sal[aá]rio|funcion[aá]rio)$/i.test(term)) {
-        return prepareDirectAction("criar_financeiro",{tipo:"conta_pagar",descricao:term,favorecido:term,
-          valor:value,status:"aberto",baixa_documentada:{data:date||now,banco:bank||"Não informado",data_assumida:!date,fonte:"Pagamento informado na conversa"}},
-          "Pagamento informado para "+term+".",true);
-      }
+      else if (!exact.length && relevant.length) answer="O valor informado difere do valor dos títulos encontrados:\n"+relevant.map(x=>"• "+describePaymentTitle(x)).join("\n")+"\nInforme o vencimento e se o pagamento foi parcial para conferir antes da baixa.";
       else if (!exact.length) answer="Não localizei um título atual compatível para "+term+" na consulta concluída. Informe documento ou valor para vincular o pagamento.";
-      else if (exact.length>1) answer="Encontrei mais de um título para "+term+":\n"+exact.map(x=>"• "+describePaymentTitle(x)).join("\n")+"\nQual destes vencimentos ou valores foi pago?";
+      else if (identity.partial) answer="A baixa parcial de "+term+" precisa ser conferida. Título encontrado:\n"+exact.map(x=>"• "+describePaymentTitle(x)).join("\n")+"\nInforme o valor pago e o saldo antes de confirmar.";
+      else if (exact.length>1 || (open.length && relevant.some(x=>["pago","recebido"].includes(x.status)))) answer="Encontrei mais de um título para "+term+":\n"+relevant.map(x=>"• "+describePaymentTitle(x)+" · "+x.status).join("\n")+"\nQual destes vencimentos ou valores foi pago?";
       else {
         const row=exact[0];
         return prepareDirectAction("baixar_financeiro",{registro_id:String(row.id),descricao:row.descricao,
-          valor:Number(row.valor),data:date || now,banco:bank||"Não informado",data_assumida:!date,versao:row.atualizado_em},
-          "Encontrei "+row.descricao+".",reportedPaymentIntent(message,todaySaoPaulo()));
+          favorecido:row.favorecido,vencimento:row.vencimento,documento:row.documento,valor:Number(row.valor),data:date || now,banco:bank||"Não informado",data_assumida:!date,versao:row.atualizado_em},
+          "Encontrei "+describePaymentTitle(row)+". Confira os dados da baixa.",reportedPaymentIntent(message,todaySaoPaulo()));
       }
       return json(200,{answer,historySaved:await saveTurn(answer)});
     }
@@ -1540,6 +1584,29 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
             if(statedDate){d.data=statedDate;d.data_assumida=false;}
             else if(!attachments.length || !d.data){d.data=todaySaoPaulo();d.data_assumida=true;}
             if(!d.banco)d.banco="Não informado";
+          }
+          if (!issue && args.acao==="baixar_financeiro" && !d.registro_id) {
+            // O modelo pode fornecer os dados comerciais sem conhecer o ID.
+            const due=d.vencimento && /^\d{4}-\d\d-\d\d$/.test(d.vencimento) ? d.vencimento.split("-").reverse().join("/") : "";
+            const identity=paymentIdentity([d.favorecido||d.descricao,due?"vencimento "+due:"",d.documento?"documento "+d.documento:""].filter(Boolean).join(" "));
+            identity.amount=Number(d.valor)>0?Number(d.valor):null;
+            const rows=[];let offset=0,complete=false;
+            while(Date.now()<requestDeadline-10000){
+              const {data,error,count}=await supabase.from("financeiro_lancamentos")
+                .select("id,tipo,descricao,favorecido,documento,vencimento,valor,status,atualizado_em",{count:"exact"})
+                .in("status",["aberto","confirmado","pago","recebido"]).order("id").range(offset,offset+499);
+              if(error || count==null)break;
+              rows.push(...(data||[]));offset=rows.length;
+              if(offset>=count){complete=true;break;}
+              if(!data?.length)break;
+            }
+            const candidates=complete?matchPaymentTitles(rows,identity).filter(r=>["conta_pagar","conta_receber","salario","retirada"].includes(r.tipo)):[];
+            if(!complete)issue="Não consegui concluir a consulta de títulos. Nenhuma baixa foi preparada.";
+            else if(candidates.length!==1)issue=candidates.length ?
+              "Há títulos possíveis. Peça a escolha pelo vencimento e valor: "+candidates.map(describePaymentTitle).join("; ") :
+              "Não localizei título compatível. Confira nome, vencimento, valor ou documento.";
+            else if(!["aberto","confirmado"].includes(candidates[0].status))issue="O título encontrado já consta liquidado. Não crie outra baixa.";
+            else {d.registro_id=String(candidates[0].id);d.valor=Number(candidates[0].valor);}
           }
           if (!issue && args.acao === "baixar_financeiro") {
             if (!/^\d+$/.test(d.registro_id) || !d.data || !d.banco || !d.valor) issue = "Informe ID, valor, data e banco da baixa.";
