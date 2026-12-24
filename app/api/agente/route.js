@@ -404,7 +404,7 @@ async function handleAgent(request, internalProgress = () => {}) {
     const allFolders = [...FOLDERS, ...customFolders];
     const folder = allFolders.includes(body.folder) ? body.folder : FOLDERS[0];
     const financialFiles=attachments.length && attachments.every(a=>["application/pdf","image/png","image/jpeg","image/webp"].includes(a.mimeType))
-      && (slash.command==="baixar" || slash.command==="salvar" || /\b(?:comprovantes?|paguei|pagamentos?|quitei)\b/i.test(normalizeScan(message)));
+      && (slash.command==="baixar" || slash.command==="salvar" || /\b(?:comprovantes?|paguei|pagamentos?|quitei)\b/i.test(normalizeScan(message)) || paymentNotice(originalMessage));
     if (attachments.length) onProgress("Lendo os arquivos enviados…");
     else onProgress("Entendendo o que você pediu…");
 
@@ -697,6 +697,14 @@ async function handleAgent(request, internalProgress = () => {}) {
         if(!e){
           const reasons=reading.attempts?.map(a=>[a.provider,a.status?"HTTP "+a.status:a.error,a.code].filter(Boolean).join(" ")).join(", ");
           answers.push("🔎 "+label+" · "+(attachments[i].unavailable?"Arquivo indisponível no armazenamento.":"Não foi possível ler este arquivo.")+(reasons?" "+reasons:""));continue;
+        }
+        // Um aviso explícito acompanha o arquivo. Só use a data declarada ou a do pagamento no documento.
+        if(userConfirmedPayment && e.favorecido && e.tipo!=="outro" &&
+          !/\b(?:parcial(?:mente)?|adiantamento|entrada)\b/.test(normalizeScan(originalMessage))){
+          const declaredDate=reportedPaymentDate(originalMessage,todaySaoPaulo());
+          if(!e.data_pagamento && declaredDate)e.data_pagamento=declaredDate;
+          if(e.data_pagamento && e.data_pagamento<=todaySaoPaulo() && e.valor)e.confirmado=true;
+          if(!e.banco && /\bem dinheiro\b/.test(normalizeScan(originalMessage)))e.banco="Dinheiro";
         }
         const summary=[e.favorecido,e.vencimento? "Vencimento "+e.vencimento.split("-").reverse().join("/"):"",
           e.data_pagamento?"Pagamento "+e.data_pagamento.split("-").reverse().join("/"):"",
@@ -1015,7 +1023,7 @@ Use títulos curtos em negrito, parágrafos separados e tabelas Markdown para li
 ## Memória compartilhada
 Cada conversa mantém seu próprio histórico. Busque referências específicas nos outros módulos e nas conversas do mesmo usuário. Cruze registros e correções por referência, data e origem. Preserve o padrão aprovado de cada módulo. Nunca trate uma ausência na pasta ativa como ausência em toda a base.
 ## Pagamentos confirmados entre conversas
-O status atual de financeiro_lancamentos é a fonte operacional para baixas confirmadas. Consulte o título e a memória compartilhada de pagamento antes de responder. Uma confirmação posterior do mesmo ID substitui a situação antiga de aberto. Para vincular fontes sem ID comum, confira favorecido, documento, valor e vencimento da parcela. Não aplique a baixa a outros títulos de mesmo valor ou mesma NF. Relato do usuário sem gravação confirmada deve ser identificado como informado, com a confirmação pendente. Após confirmação no sistema, informe pago com a data registrada.
+O status atual de financeiro_lancamentos é a fonte operacional para baixas confirmadas. Consulte o título e a memória compartilhada de pagamento antes de responder. Uma confirmação posterior do mesmo ID substitui a situação antiga de aberto. Para vincular fontes sem ID comum, confira favorecido, documento, valor e vencimento da parcela. Não aplique a baixa a outros títulos de mesmo valor ou mesma NF. A confirmação do próprio usuário estabelece que o pagamento ocorreu. Se o vínculo contábil não estiver gravado, informe a situação como paga conforme o usuário, com os dados que ele forneceu. Só há confirmação pendente quando existe uma proposta azul ainda acionável.
 
 ## Ações nos módulos
 Quando o usuário comunicar um fato operacional novo (pagamento, recebimento, frete, mudança de OS, compra, veículo, auditoria ou conferência), consulte primeiro os registros existentes, inclusive registros_operacionais. Se for apenas discussão, hipótese ou pergunta, continue a conversa sem propor gravação. Se houver pedido explícito de lançar ou alterar, reúna os dados e use propor_acao para executar a gravação. Só informe que foi salvo após retorno confirmado do banco. Para fatos comunicados casualmente, pergunte se deseja integrar. Para fatos informados casualmente, pergunte se deseja integrar; a proposta é apenas uma pergunta com botões e não grava até a confirmação. Se o usuário disser não, siga a conversa. Não repita a pergunta para a mesma ação recusada.
@@ -1142,7 +1150,7 @@ Confirmações de ações relacionadas (registro da operação, sujeito ao estad
     }
     // Listas de pagamentos usam as linhas verificadas, preservando relatos e baixas distintas.
     if (paymentHistory?.query.mode==="paid" && !/\b(?:analise|analisar|compare|comparar|por que|porque|diferenca|conciliacao|concilie|explique)\b/.test(normalizedMessage)) {
-      const answer=renderPaymentReport({...paymentHistory,mentions:[]},paymentReportStyle(standardsResult));
+      const answer=renderPaymentReport(paymentHistory,paymentReportStyle(standardsResult,message));
       return json(200,{answer,historySaved:await saveTurn(answer),partial:!paymentHistory.complete});
     }
 

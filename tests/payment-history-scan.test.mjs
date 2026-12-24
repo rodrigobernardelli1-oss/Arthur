@@ -20,6 +20,13 @@ test("datas e pedidos de pagamento",()=>{
  assert.equal(reportedPaymentDate("Paguei boleto com vencimento em 25/12/2026",today),"");
  assert.equal(reportedPaymentDate("Paguei posto em 18/12/2026",today),"2026-12-18");
 });
+test("instruções de apresentação não viram filtro de favorecido",()=>{
+ const prompt="ok agora, me passe a lista de contas que paguei do dia 20/12 a 23/12 - lista completa com boletos, pix, comprovantes, sempre tudo bem organizado em tabela";
+ assert.deepEqual(paymentHistoryIntent(prompt,"2026-12-24"),
+  {mode:"paid",from:"2026-12-20",to:"2026-12-23",terms:[]});
+ const specific=paymentHistoryIntent("Mostre pagamentos da Micaty em dezembro, com emojis e em tabela","2026-12-24");
+ assert.deepEqual(specific.terms,["micaty"]);
+});
 test("relatos e referências mantêm data e não aceitam previsão",()=>{
  const q=paymentHistoryIntent("Quais pagamentos fiz em 18/12/2026?",today);
  const row={id:1,papel:"user",criado_em:"2026-12-18T15:00:00Z"};
@@ -70,4 +77,28 @@ test("cadastro antigo aberto não sobrescreve baixa com documento e valor idênt
  resolvePaymentConflicts(result);
  assert.equal(result.openRows.length,1);assert.equal(result.openRows[0].documento,"124");
  assert.equal(result.legacyConflicts.length,1);
+});
+
+test("fechamento histórico como fonte sem somar títulos em aberto",async()=>{
+ const {paymentReportEntries}=await import("../lib/payment-report-document.js");
+ const q=paymentHistoryIntent("Liste pagamentos de novembro em tabela",today);
+ const doc={id:"nov",titulo:"MegaSul_Fechamento_Novembro_2026.pdf",conteudo:[
+   "Pagamentos de novembro",
+   "01/11 · dom Variável Creta",
+   "Pago · Vencimento a conferir",
+   "Cupom de compra mista.",
+   "R$ 158,78",
+   "Em aberto para pagamento",
+   "04/11 · qua Papel",
+   "Em aberto",
+   "R$ 45,00"
+  ].join("\n")};
+ const entries=paymentReportEntries(doc,q);
+ assert.deepEqual(entries.map(({name,date,amount})=>({name,date,amount})),
+   [{name:"Creta",date:"2026-11-01",amount:"158,78"}]);
+ const {renderPaymentReport}=await import("../lib/payment-report.mjs");
+ const report=renderPaymentReport({query:q,complete:true,rows:[],mentions:entries});
+ assert.match(report,/Pagamentos em relatórios históricos/);
+ assert.match(report,/Creta/);
+ assert.doesNotMatch(report,/R\$\s*0,00|Papel/);
 });
