@@ -15,6 +15,7 @@ test("ZIP inclui as duas mensagens, PDF e manifesto",async()=>{
  process.env.SUPABASE_SERVICE_ROLE_KEY="test-key";
  globalThis.fetch=async(url,opts)=>{
   const path=String(url);
+  if(opts?.method==="GET"&&path.includes("user1/old/relatorio.pdf"))return new Response("%PDF-salvo");
   if(opts?.method==="POST"&&path.includes("/storage/v1/object/")){
    saved.set(path,opts.body);
    return Response.json({Key:path,Id:"test"});
@@ -22,6 +23,7 @@ test("ZIP inclui as duas mensagens, PDF e manifesto",async()=>{
   return Response.json({}, {status:404});
  };
  const records={
+  arthur_backup_auditoria:[{fonte:"historico_conversas",operacao:"UPDATE",ocorrido_em:"2026-12-22T13:00:00Z",depois:{anexo:{pdf:{filename:"relatorio.pdf",storagePath:"user1/old/relatorio.pdf",storageBucket:"arthur-anexos"}}}}],
   arthur_conversas:[{id:"c1",titulo:"Financeiro",pasta:"Financeiro"}],
   arthur_mensagens:[
    {id:1,conversa_id:"c1",papel:"user",conteudo:"Olá",criado_em:"2026-12-22T12:00:00Z"},
@@ -42,5 +44,6 @@ test("ZIP inclui as duas mensagens, PDF e manifesto",async()=>{
   assert.match(strFromU8(files["Backup.txt"]),/Bom dia/);
   assert.equal(strFromU8(files["Backup.pdf"]).slice(0,4),"%PDF");
   assert.equal(JSON.parse(strFromU8(files["manifesto.json"])).tipo,"chats");
+  assert.equal(strFromU8(files["anexos/0001-relatorio.pdf"]),"%PDF-salvo");
  }finally{globalThis.fetch=oldFetch;}
 });

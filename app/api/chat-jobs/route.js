@@ -39,13 +39,31 @@ async function run(ctx,id) {
   };
   const timer=setInterval(()=>void check(),15000);
   try {
-    if(job.payload.outputMode==="image" && job.payload.messageStoragePath) {
-      const path=String(job.payload.messageStoragePath);
-      if(!path.startsWith(user+"/") || path.includes("..") || path.includes("\\")) throw new Error("Texto indisponível.");
+    const payload=job.payload;
+    const ownedPath=path=>typeof path==="string"&&path.startsWith(user+"/")&&!path.includes("..")&&!path.includes(String.fromCharCode(92));
+    if(payload.messageStoragePath){
+      const path=payload.messageStoragePath;
+      if(!ownedPath(path))throw new Error("Texto indisponível.");
       const {data:stored,error:readError}=await db.storage.from("arthur-anexos").download(path);
-      if(readError || !stored) throw new Error("Não consegui recuperar o texto completo.");
-      job.payload.message=await stored.text();
+      if(readError||!stored)throw new Error("Não consegui recuperar o texto completo.");
+      payload.message=await stored.text();
+      delete payload.messageStoragePath;
     }
+    const files=(Array.isArray(payload.attachments)?payload.attachments:[])
+      .filter(file=>ownedPath(file?.storagePath)&&["arthur-anexos","arthur-arte"].includes(file.storageBucket))
+      .map(({filename,mimeType,storagePath,storageBucket})=>({filename,mimeType,storagePath,storageBucket}));
+    let metadata=files.length?files:null;
+    if(typeof payload.replyRequestId==="string"&&payload.replyRequestId){
+      const {data:original}=await db.from("arthur_mensagens").select("conteudo")
+        .eq("usuario_id",user).eq("conversa_id",payload.conversationId)
+        .eq("request_id",payload.replyRequestId).eq("papel","assistant").maybeSingle();
+      if(original)metadata={tipo:"resposta_vinculada",resposta:{requestId:payload.replyRequestId,
+        preview:String(original.conteudo).replace(/\s+/g," ").slice(0,160)},arquivos:files};
+    }
+    const {error:archiveError}=await db.from("arthur_mensagens").upsert({
+      usuario_id:user,conversa_id:payload.conversationId,request_id:id,papel:"user",conteudo:payload.message,anexo:metadata
+    },{onConflict:"request_id,papel",ignoreDuplicates:true});
+    if(archiveError)throw new Error("Não consegui guardar a mensagem antes de iniciar.");
     if(job.payload.outputMode==="image"){
       const imageResponse=await generateImage(new Request("http://localhost/api/gerar-imagem",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({prompt:job.payload.message}),signal:controller.signal}));
       const image=await imageResponse.json();
@@ -55,7 +73,7 @@ async function run(ctx,id) {
       if(uploadError)throw new Error("Não consegui guardar a imagem gerada.");
       const {data:current}=await db.from("arthur_chat_jobs").select("status").eq("id",id).maybeSingle();
       if(current?.status!=="running")return;
-      const {error:saveError}=await db.from("arthur_mensagens").upsert({conversa_id:job.payload.conversationId,request_id:id,papel:"assistant",conteudo:"Imagem gerada.",anexo:{filename:"imagem.png",mimeType:"image/png",storagePath:path,storageBucket:"arthur-anexos"}},{onConflict:"request_id,papel",ignoreDuplicates:true});
+      const {error:saveError}=await db.from("arthur_mensagens").upsert({usuario_id:user,conversa_id:job.payload.conversationId,request_id:id,papel:"assistant",conteudo:"Imagem gerada.",anexo:{filename:"imagem.png",mimeType:"image/png",storagePath:path,storageBucket:"arthur-anexos"}},{onConflict:"request_id,papel",ignoreDuplicates:true});
       if(saveError)throw new Error("Não consegui salvar a imagem no chat.");
       await db.from("arthur_chat_jobs").update({status:"complete",progresso:"Concluído",atualizado_em:new Date().toISOString()}).eq("id",id).eq("status","running");
       return;
