@@ -28,3 +28,8 @@ test("future production forecasts cannot be marked overdue",()=>{
   assert.match(validateAnswerDates("| OS 12345 | 28/12/2026 | 🔴 Previsão vencida |","2026-12-21"),/Previsão futura/);
   assert.match(validateAnswerDates("| OS 12345 | 18/12/2026 | 🔴 Previsão vencida |","2026-12-21"),/Previsão vencida/);
 });
+
+test("o artigo das não direciona a lista de produção para o Financeiro",()=>{
+ assert.deepEqual(requestProfile("Me passe a lista completa das OS em produção.","🏭 Produção e OS").domains,["producao"]);
+ assert.deepEqual(requestProfile("Qual o valor da guia DAS?").domains,["financeiro"]);
+});
