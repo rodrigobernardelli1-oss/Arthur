@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {cents,buildPaymentReport,renderPaymentReport} from "../lib/payment-report.mjs";
+import {cents,buildPaymentReport,renderPaymentReport,unconfirmedPaymentActions} from "../lib/payment-report.mjs";
 const query={from:"2026-12-01",to:"2026-12-19",mode:"paid"};
 test("valores em centavos e limites",()=>{
  assert.equal(cents("R$ 1.952,45"),195245);
@@ -22,5 +22,23 @@ test("não soma datas assumidas, retiradas e documentos pendentes",()=>{
   {date:"2026-12-02",name:"B",valor:20,source:"retiradas"},
   {date:"2026-12-02",name:"C",valor:null}
  ],pendingDocuments:[{name:"cupom.pdf"}]});
- assert.equal(r.total,0);assert.equal(r.unresolved.length,4);assert.equal(r.complete,false);
+ assert.equal(r.total,0);assert.equal(r.unresolved.length,3);assert.equal(r.complete,false);
+});
+
+test("só exibe confirmação azul real e mantém parcelas distintas",()=>{
+ const due="2026-12-02",doc="NF 189";
+ const paid={status:"pago",source:"financeiro_lancamentos",id:42,name:"Fornecedor A",date:due,vencimento:due,valor:150,documento:doc};
+ const action={id:"same",status:"pendente",acao:"baixar_financeiro",dados:{registro_id:42,favorecido:"Fornecedor A",documento:doc,data:due,vencimento:due,valor:150}};
+ const other={...action,id:"other",dados:{...action.dados,registro_id:43,vencimento:"2026-12-09"}};
+ const creation={...other,id:"creation",acao:"criar_financeiro"};
+ const historic={...other,id:"outside",dados:{...other.dados,data:"2026-11-30"}};
+ const result={query,complete:true,rows:[paid],
+   pendingDocuments:[{name:"Folha de Pagamento comp 11.2026.pdf"},{name:"receipt.pdf"}],
+   pendingConfirmations:unconfirmedPaymentActions([action,other,creation,historic,{...other,status:"confirmada"}],[paid],query)};
+ assert.deepEqual(result.pendingConfirmations.map(x=>x.id),["other"]);
+ assert.equal(buildPaymentReport(result).total,15000);
+ const report=renderPaymentReport(result);
+ assert.match(report,/Aguardando confirmação pelo texto azul/);
+ assert.doesNotMatch(report,/Pendências de conferência|Folha de Pagamento|receipt\.pdf/);
+ assert.doesNotMatch(renderPaymentReport({...result,pendingConfirmations:[]}),/Aguardando confirmação/);
 });
