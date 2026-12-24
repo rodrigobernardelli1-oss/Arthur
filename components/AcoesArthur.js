@@ -12,6 +12,7 @@ const labels = {
   excluir_financeiro: "Cancelar lançamento financeiro",
   excluir_setor: "Excluir registro do setor",
   salvar_padrao:"Salvar padrão",
+  salvar_os_memoria:"🏭 Ordens de serviço na Memória",
   salvar_fornecedor:"🚚 Cadastro de fornecedor"
 };
 const fields = {setor:"Setor",referencia:"Referência",descricao:"Descrição",tipo:"Tipo",favorecido:"Favorecido",documento:"Documento",valor:"Valor",vencimento:"Vencimento",data:"Data",banco:"Banco",forma:"Forma",status:"Status",detalhes:"Detalhes",registro_id:"ID do registro",nome:"Nome",razao_social:"Razão social ou nome fantasia",cnpj:"CNPJ",categoria:"Categoria",escopo:"Escopo"};
@@ -27,6 +28,11 @@ const supplierFields=["nome","razao_social","cnpj","categoria"];
 async function verifyDecision(item,result){
   const table=result?.tabela;
   if(!table||!result?.id)throw new Error("A confirmação foi recebida, mas a releitura do registro ficou pendente.");
+  if(item.acao==="salvar_os_memoria"&&Array.isArray(result.ids)){
+    const {data,error}=await supabase.from(table).select("id").in("id",result.ids);
+    if(error||data?.length!==result.ids.length)throw new Error("Não consegui reler todas as OS na Memória.");
+    return;
+  }
   const columns=table==="financeiro_lancamentos"?"id,status,valor": "id";
   const {data,error}=await supabase.from(table).select(columns).eq("id",result.id).maybeSingle();
   const removed=item.acao==="excluir_setor";
@@ -61,7 +67,7 @@ export function PropostasArthur({requestId, compact=false, onDecided, actionIds}
     try {
       const payment=confirm && (item?.acao==="baixar_financeiro" || !!item?.dados?.baixa_documentada);
       const registry=["salvar_padrao","salvar_fornecedor"].includes(item?.acao);
-      const rpc=registry ? "arthur_confirmar_cadastro" : payment ? (item?.acao==="baixar_financeiro" ? "arthur_confirmar_baixa_v2" : "arthur_confirmar_pagamento") :
+      const rpc=item?.acao==="salvar_os_memoria"?"arthur_confirmar_os_memoria":registry ? "arthur_confirmar_cadastro" : payment ? (item?.acao==="baixar_financeiro" ? "arthur_confirmar_baixa_v2" : "arthur_confirmar_pagamento") :
         ["excluir_financeiro","excluir_setor"].includes(item?.acao) ? "arthur_decidir_exclusao" : "arthur_decidir_acao";
       const args=registry?{p_id:id,p_confirmar:confirm,p_edicao:editing[id]||{}}:
         payment?{p_id:id}:{p_id:id,p_confirmar:confirm};
@@ -79,7 +85,7 @@ export function PropostasArthur({requestId, compact=false, onDecided, actionIds}
         }));
       }
       if(confirm && !payment && data.status==="confirmada"){
-        const verb=["excluir_financeiro","excluir_setor"].includes(item?.acao)?"Exclusão confirmada":"Alteração confirmada";
+        const verb=["excluir_financeiro","excluir_setor"].includes(item?.acao)?"Exclusão confirmada":item.acao==="salvar_os_memoria"?"Registro de OS conferido na Memória":"Alteração confirmada";
         const detail=[item?.dados?.descricao,item?.dados?.referencia].filter(Boolean).join(" · ");
         window.dispatchEvent(new CustomEvent("arthur:acao-confirmada", {
           detail:{requestId:"acao:"+id,originalRequestId:requestId,content:"✅ "+verb+(detail?" · "+detail:"")+"."}
@@ -116,6 +122,10 @@ export function PropostasArthur({requestId, compact=false, onDecided, actionIds}
               onChange={e=>{const value=e.target.value;setEditing(old=>({...old,[item.id]:{...old[item.id],[k]:value}}));}}/>}
       </label>)}
     </div>}
+    {item.acao==="salvar_os_memoria" && <ul style={{maxHeight:220,overflow:"auto"}}>{item.dados.ordens.map(order=><li key={order.numero}>
+      <strong>{order.numero}</strong>{[order.cliente,order.descricao,order.entrega?display("data",order.entrega):null,
+        order.valor!=null?display("valor",order.valor):null].filter(Boolean).map(value=>" · "+value).join("")}
+    </li>)}</ul>}
     {item.acao==="salvar_padrao" && <details><summary>Revisar conteúdo do padrão</summary><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.dados.conteudo}</p></details>}
     <dl style={{margin:"8px 0"}}>{Object.entries(item.dados||{}).filter(([k,v])=>k!=="registro_id" && fields[k] && (!editing[item.id] || !supplierFields.includes(k)) && (supplierFields.includes(k) || (v!=="" && v!=null))).map(([k,v])=>
       <div key={k} style={{display:"flex",gap:8,flexWrap:"wrap"}}><dt style={{opacity:.75}}>{k==="data" && item.acao==="baixar_financeiro" ? "Data do pagamento" : fields[k]}</dt><dd style={{margin:0,overflowWrap:"anywhere"}}>{k==="status" && item.dados?.baixa_documentada ? "Pago após confirmação" : display(k,v||"A confirmar")}</dd></div>)}</dl>
@@ -124,9 +134,9 @@ export function PropostasArthur({requestId, compact=false, onDecided, actionIds}
     {item.dados?.anexos?.length>0 && <p>Anexos · {item.dados.anexos.map(a=>a.nome).join(", ")}</p>}
     {item.dados?.baixa_documentada && <p>Pagamento em {display("data",item.dados.baixa_documentada.data)} · {item.dados.baixa_documentada.banco}</p>}
     {item.status==="pendente" ? <>
-      <p>{item.dados?.baixa_documentada ? "Confirmar a criação do título e a baixa com os dados acima?" : ["excluir_financeiro","excluir_setor"].includes(item.acao) ? "Deseja confirmar esta exclusão?" : item.acao==="salvar_fornecedor" ? "Confira os dados do fornecedor antes de confirmar." : "Deseja integrar esta alteração ao banco?"}</p>
+      <p>{item.dados?.baixa_documentada ? "Confirmar a criação do título e a baixa com os dados acima?" : ["excluir_financeiro","excluir_setor"].includes(item.acao) ? "Deseja confirmar esta exclusão?" : item.acao==="salvar_fornecedor" ? "Confira os dados do fornecedor antes de confirmar." : item.acao==="salvar_os_memoria"?"Confirme as OS acima para guardá-las na Memória.":"Deseja integrar esta alteração ao banco?"}</p>
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-        <button type="button" style={{...button,background:"#2563eb",color:"white"}} disabled={!!busy} onClick={()=>decide(item.id,true)}>{busy===item.id?"Aguarde…" :["excluir_financeiro","excluir_setor"].includes(item.acao)?"Excluir":item.dados?.baixa_documentada?"Registrar e dar baixa":item.acao==="baixar_financeiro"?"Confirmar baixa":item.acao==="salvar_padrao"?"Salvar padrão":item.acao==="salvar_fornecedor"?(item.dados.fornecedor_id?"Vincular fornecedor":"Salvar fornecedor"):"Confirmar alteração"}</button>
+        <button type="button" style={{...button,background:"#2563eb",color:"white"}} disabled={!!busy} onClick={()=>decide(item.id,true)}>{busy===item.id?"Aguarde…" :["excluir_financeiro","excluir_setor"].includes(item.acao)?"Excluir":item.dados?.baixa_documentada?"Registrar e dar baixa":item.acao==="baixar_financeiro"?"Confirmar baixa":item.acao==="salvar_padrao"?"Salvar padrão":item.acao==="salvar_os_memoria"?"Confirmar OS na Memória":item.acao==="salvar_fornecedor"?(item.dados.fornecedor_id?"Vincular fornecedor":"Salvar fornecedor"):"Confirmar alteração"}</button>
         <button type="button" style={button} disabled={!!busy} onClick={()=>decide(item.id,false)}>{compact?"Não":"Não integrar"}</button>
       </div>
     </> : <div role="status">{item.status==="confirmada" ? (
@@ -189,7 +199,8 @@ export function AcaoContextual({requestId}) {
   },[open]);
   const pending=items.filter(i=>i.status==="pendente");
   const groups=[
-    {id:"operacao",items:pending.filter(i=>!["salvar_fornecedor","salvar_padrao"].includes(i.acao))},
+    {id:"operacao",items:pending.filter(i=>!["salvar_fornecedor","salvar_padrao","salvar_os_memoria"].includes(i.acao))},
+    {id:"os",items:pending.filter(i=>i.acao==="salvar_os_memoria"),label:"🏭 Guardar OS na Memória",title:"Confirmar registro de OS?"},
     {id:"padrao",items:pending.filter(i=>i.acao==="salvar_padrao"),label:"Salvar padrão para os próximos relatórios",title:"Confirmar padrão?"},
     {id:"novo",items:pending.filter(i=>i.acao==="salvar_fornecedor"&&!i.dados.fornecedor_id),label:"🚚 Identifiquei um novo fornecedor. Deseja salvar?",title:"🚚 Confirmar cadastro de fornecedor?"},
     {id:"vinculo",items:pending.filter(i=>i.acao==="salvar_fornecedor"&&i.dados.fornecedor_id),label:"🚚 Vincular ao cadastro de fornecedor",title:"🚚 Confirmar vínculo com fornecedor?"}

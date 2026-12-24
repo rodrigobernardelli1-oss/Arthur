@@ -1,3 +1,4 @@
+import {orderProposals} from "../../../lib/os-memory.mjs";
 import {findConfirmedPaymentMemory,memoryStatus,noticeDetails,paymentNotice} from "../../../lib/confirmed-payment-memory.mjs";
 import {findSupplier,supplierFromText,supplierQueryName,renderSupplierLedger} from "../../../lib/supplier-registry.mjs";
 import {paymentReportStyle,renderPaymentReport} from "../../../lib/payment-report.mjs";
@@ -661,15 +662,19 @@ async function handleAgent(request, internalProgress = () => {}) {
       }
     }
 
-    const reportedOs=!attachments.length && originalMessage.match(/^(?:(?:eu|j[aá])\s+)*(?:lancei|registrei|cadastrei|abri)\s+(?:(?:a|uma|nova)\s+)*(?:OS|ordem de servi[cç]o)\s*[:#nº.-]*\s*(\d{3,9})\b/i);
-    if(reportedOs){
-      const record={categoria:"producao_os",chave:"os-informada:"+reportedOs[1],conteudo:originalMessage,fonte:"Confirmado no chat",ativo:true};
-      const {data,error}=await supabase.from("arthur_memorias").upsert(record,{onConflict:"categoria,chave"}).select("id").single();
-      const answer=error||!data?"A mensagem da OS ficou no chat. Houve uma falha ao salvar na Memória.":
-        "✅ A OS "+reportedOs[1]+" ficou registrada na Memória de Produção conforme sua mensagem.";
+    const proposedOrders=orderProposals(originalMessage,attachments,folder==="🏭 Produção e OS");
+    if(proposedOrders.length){
+      const numbers=proposedOrders.map(row=>row.numero);
+      const {data:existing,error:lookupError}=await supabase.from("arthur_memoria_os")
+        .select("numero,cliente,arquivo_id").eq("usuario_id",authData.user.id).in("numero",numbers);
+      const outcome=await stageAction("salvar_os_memoria",{ordens:proposedOrders,
+        referencia:numbers.length===1?numbers[0]:numbers.length+" ordens de serviço"});
+      const lines=proposedOrders.map(row=>"• OS "+row.numero+(row.cliente?" · "+row.cliente:"")+
+        (existing?.some(saved=>saved.numero===row.numero)?" · já consta no catálogo":""));
+      const answer=(outcome.proposta_pendente?"Revise "+(numbers.length===1?"a OS":"as "+numbers.length+" OS")+" e confirme pelo texto azul para guardar na Memória.":outcome.error)+
+        "\n\n"+lines.join("\n")+(lookupError?"\n\nNão consegui consultar as OS já catalogadas nesta tentativa.":"");
       return json(200,{answer,historySaved:await saveTurn(answer,{skipArt:true,skipSupplier:true})});
     }
-    // Comprovantes são lidos individualmente e só geram propostas revisáveis.
     if(financialFiles){
       onProgress("Lendo os comprovantes e conferindo os títulos…");
       const extractionOrder=preferredModel?.provider||financialPriority;
@@ -1030,7 +1035,7 @@ Para pedidos abrangentes, construa a resposta a partir das linhas disponíveis e
 ## Organização das respostas
 Use títulos curtos em negrito, parágrafos separados e tabelas Markdown para listas financeiras com vários títulos. Em listas de ateliês, use uma linha por ateliê e colunas de valor, baixas informadas, saldo e situação quando houver evidência. Mostre pagamentos parciais com data e valor, preserve o valor original e calcule o saldo em centavos. Uma baixa anterior à data da posição só reduz o título se houver vínculo explícito e se ainda não estiver incluída no valor apresentado. Confira as somas das colunas e evite reaplicar baixas. Diferencie títulos distintos do mesmo favorecido e consolide apenas duplicatas identificadas. Não repita o mesmo título em uma tabela e novamente em uma lista. Apresente o total com o escopo e a data da posição. Para cada título, confronte a posição inicial com as correções explícitas posteriores e use a mais recente aplicável. Evite a frase genérica “Esses dados são históricos quando não há confirmação mais recente”. Quando a situação atual não puder ser confirmada, informe a data da posição e a pendência específica junto ao título afetado. Não atribua data atual a um registro antigo nem omita uma divergência relevante.
 ## Memória compartilhada
-Cada conversa mantém seu próprio histórico. Busque referências específicas nos outros módulos e nas conversas do mesmo usuário. Cruze registros e correções por referência, data e origem. Preserve o padrão aprovado de cada módulo. Nunca trate uma ausência na pasta ativa como ausência em toda a base. Quando pedirem um comprovante, PDF ou imagem anterior, procure arquivos_memoria pelo assunto, favorecido, documento ou nome de arquivo. Para arquivo encontrado, indique a origem e vincule [Abrir na Memória](/memoria?arquivo=ID) com o id retornado, sem inventar o arquivo ou endereço.
+Cada conversa mantém seu próprio histórico. Busque referências específicas nos outros módulos e nas conversas do mesmo usuário. Cruze registros e correções por referência, data e origem. Preserve o padrão aprovado de cada módulo. Nunca trate uma ausência na pasta ativa como ausência em toda a base. Ao pesquisar uma OS específica, consulte ordens_memoria pelo número ou cliente. Diferencie o cadastro confirmado, a referência documental e a baixa de produção, e vincule a aba /memoria?secao=os quando pertinente. Quando pedirem um comprovante, PDF ou imagem anterior, procure arquivos_memoria pelo assunto, favorecido, documento ou nome de arquivo. Para arquivo encontrado, indique a origem e vincule [Abrir na Memória](/memoria?arquivo=ID) com o id retornado, sem inventar o arquivo ou endereço.
 ## Pagamentos confirmados entre conversas
 O status atual de financeiro_lancamentos é a fonte operacional para baixas confirmadas. Consulte o título e a memória compartilhada de pagamento antes de responder. Uma confirmação posterior do mesmo ID substitui a situação antiga de aberto. Para vincular fontes sem ID comum, confira favorecido, documento, valor e vencimento da parcela. Não aplique a baixa a outros títulos de mesmo valor ou mesma NF. A confirmação do próprio usuário estabelece que o pagamento ocorreu. Se o vínculo contábil não estiver gravado, informe a situação como paga conforme o usuário, com os dados que ele forneceu. Só há confirmação pendente quando existe uma proposta azul ainda acionável.
 

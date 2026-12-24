@@ -4,11 +4,13 @@ import {useEffect,useState} from "react";
 import Shell from "../../components/Shell";
 import BuscarArthur from "../../components/BuscarArthur";
 import MemoryFiles from "../../components/MemoryFiles";
+import MemoryOrders from "../../components/MemoryOrders";
 import {supabase} from "../../lib/supabase";
 import {memoryColumns} from "../../lib/confirmed-payment-memory.mjs";
 
 const groups=[
   ["pagamentos","Pagamentos confirmados"],
+  ["os","Ordens de serviço"],
   ["arquivos","Arquivos"],
   ["pesquisa","Pesquisar memória"]
 ];
@@ -27,7 +29,7 @@ export default function Memoria(){
     const params=new URLSearchParams(window.location.search);
     const file=params.get("arquivo");
     if(file&&/^\d+:\d+$/.test(file)){setFileId(file);setSection("arquivos");}
-    else if(params.get("secao")==="arquivos")setSection("arquivos");
+    else if(["arquivos","os"].includes(params.get("secao")))setSection(params.get("secao"));
   },[]);
   useEffect(()=>{
     if(section!=="pagamentos")return;
@@ -51,7 +53,7 @@ export default function Memoria(){
       {groups.map(([key,label])=><button key={key} type="button" aria-pressed={section===key} onClick={()=>setSection(key)}>{label}</button>)}
       <a href="/configuracoes?secao=conhecimento">Base de conhecimento</a>
     </nav>
-    {section==="arquivos"?<MemoryFiles selectedId={fileId}/>:section==="pesquisa"?<BuscarArthur/>:<>
+    {section==="os"?<MemoryOrders/>:section==="arquivos"?<MemoryFiles selectedId={fileId}/>:section==="pesquisa"?<BuscarArthur/>:<>
       {loading?<p role="status">Carregando pagamentos…</p>:error?<p role="alert">{error}</p>:rows.length===0?<p>Nenhum pagamento confirmado na Memória.</p>:
         <div className="memory-table">
           <table>
