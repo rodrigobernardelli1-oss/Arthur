@@ -1088,7 +1088,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
               aria-expanded={desktopPickerOpen} onClick={()=>!lockFolder&&setDesktopPickerOpen(v=>!v)} disabled={busy||switching}>
               <span>{activeFolder}</span>{!lockFolder&&<span aria-hidden="true">⌄</span>}
             </button>
-            {desktopPickerOpen&&!lockFolder&&<div className="desktop-folder-menu" aria-label="Selecionar pasta">
+            {desktopPickerOpen&&!lockFolder&&<div className="desktop-folder-menu" aria-label="Selecionar pasta do chat">
               {[...FOLDERS,...customFolders].map(folder=><button key={folder} type="button"
                 className={folder===activeFolder?"selected":""} onClick={()=>{setDesktopPickerOpen(false);void chooseFolder(folder);}}>{folder}</button>)}
             </div>}
@@ -1096,12 +1096,12 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           <div className="mobile-chat-bar">
             <button type="button" className="mobile-history-button" onClick={() => { setMobileModulePickerOpen(false); setMobileSidebarOpen(true); }} aria-label="Abrir histórico de conversas"><span aria-hidden="true">☰</span></button>
             <div className="mobile-picker-wrap">
-              <button type="button" className="mobile-module-picker" onClick={() => setMobileModulePickerOpen((open) => !open)} aria-expanded={mobileModulePickerOpen} aria-label="Escolher módulo ou pasta">{activeFolder} <span aria-hidden="true">⌄</span></button>
+              <button type="button" className="mobile-module-picker" onClick={() => setMobileModulePickerOpen((open) => !open)} aria-expanded={mobileModulePickerOpen} aria-label="Escolher pasta do chat">{activeFolder} <span aria-hidden="true">⌄</span></button>
               {mobileModulePickerOpen && !artMode && <div className="mobile-module-menu" role="menu">
                 <button type="button" className="mobile-module-option new-option" onClick={() => createConversation()} disabled={busy || switching}>＋ Nova conversa</button>
                 {[...FOLDERS, ...customFolders].map((folderName) => <button key={folderName} type="button" role="menuitem" className={`mobile-module-option ${selectedFolder === folderName ? "selected" : ""}`} onClick={() => chooseFolder(folderName)} disabled={busy || switching}>{folderName}</button>)}
                 <button type="button" className={`mobile-module-option ${selectedFolder===BUSCA_PASTA?"selected":""}`} onClick={()=>chooseFolder(BUSCA_PASTA)} disabled={busy||switching}>{BUSCA_PASTA}</button>
-                <a className="mobile-module-option" href="/configuracoes" onClick={()=>setMobileModulePickerOpen(false)}>⚙ Configurações</a>
+                <a className="mobile-module-option" href="/memoria" onClick={()=>setMobileModulePickerOpen(false)}>🧠 Memória</a>
               </div>}
             </div>
             <button type="button" className="mobile-new-chat" onClick={() => createConversation()} disabled={busy || switching} aria-label={artMode ? "Nova conferência" : "Nova conversa"}>＋</button>
@@ -1128,7 +1128,7 @@ html[data-theme="light"] .chat-sidebar .chat-row.active .chat-item{color:#202127
           </div>}
           {findOpen && selectedFolder!==BUSCA_PASTA && <ChatFind containerRef={scrollRef} messages={messages} renderStart={renderStart} renderEnd={renderEnd} onTarget={setFindTarget} onClose={()=>setFindOpen(false)}/>}
           <div ref={scrollRef} aria-live="polite" className="message-list" onScroll={handleMessageScroll} onWheel={interruptSmoothScroll} onTouchStart={interruptSmoothScroll}>
-            {!artMode && !messages.length && <div className="mobile-empty-state"><div className="empty-mark">A</div><strong>Arthur 3.0</strong><span>Escolha por onde quer começar</span><div className="empty-actions"><button type="button" onClick={() => setMobileModulePickerOpen(true)}>Escolher módulo</button><button type="button" onClick={() => createConversation()}>＋ Novo chat</button></div></div>}
+            {!artMode && !messages.length && <div className="mobile-empty-state"><div className="empty-mark">A</div><strong>Arthur 3.0</strong><span>Escolha por onde quer começar</span><div className="empty-actions"><button type="button" onClick={() => setMobileModulePickerOpen(true)}>Escolher pasta</button><button type="button" onClick={() => createConversation()}>＋ Novo chat</button></div></div>}
             {!findOpen && findTarget===null && messages.length>visibleCount&&<button type="button" className="older-messages" onClick={showOlder}>Carregar mensagens anteriores · {messages.length-visibleCount}</button>}
             {!findOpen && findTarget!==null && renderStart>0 && <button type="button" className="older-messages" onClick={()=>setFindTarget(Math.max(0,renderStart-1))}>Mensagens anteriores</button>}
             {messages.slice(renderStart,renderEnd).map((message, localIndex) => {
