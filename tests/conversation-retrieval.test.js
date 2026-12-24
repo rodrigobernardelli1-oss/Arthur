@@ -4,7 +4,7 @@ import { conversationTerms, retrieveConversationHistory, formatConversationAnswe
 
 function mockDb(tables) {
   return {from(table) {
-    let rows=[...(tables[table]||[])], cap=Infinity;
+    let rows=[...(tables[table]||[])], cap=Infinity, offset=0;
     const q={
       select(){return q;},
       eq(k,v){rows=rows.filter(r=>r[k]===v); return q;},
@@ -12,7 +12,9 @@ function mockDb(tables) {
       or(expr){const terms=[...expr.matchAll(/%([^%]+)%/g)].map(m=>m[1].toLowerCase()); rows=rows.filter(r=>terms.some(t=>String(r.conteudo).toLowerCase().includes(t))); return q;},
       order(k,{ascending}){rows.sort((a,b)=>String(a[k]).localeCompare(String(b[k]))*(ascending?1:-1)); return q;},
       limit(n){cap=n;return q;},
-      then(resolve){return Promise.resolve({data:rows.slice(0,cap),error:null}).then(resolve);}
+      range(start,end){offset=start;cap=end-start+1;return q;},
+      abortSignal(){return q;},
+      then(resolve){return Promise.resolve({data:rows.slice(offset,offset+cap),count:rows.length,error:null}).then(resolve);}
     };
     return q;
   }};

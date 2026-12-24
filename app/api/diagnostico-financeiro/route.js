@@ -14,17 +14,6 @@ export async function POST(request){
  const fetcher=(url,options)=>fetch(url,{...options,signal:AbortSignal.any([deadline,options.signal].filter(Boolean))});
  try{
   const results=await runFinancialDiagnostics({fetcher});
-  const passed=results.filter(r=>r.modo!=="automatico" && r.cinco_titulos && r.formato_completo && r.documentos?.length===5 && r.documentos.every(d=>d.correto&&d.confirmado));
-  const priority=passed.find(r=>r.provedor==="openai")||passed.find(r=>r.provedor==="gemini");
-  if(priority){
-   const scoped=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false},global:{headers:{Authorization:"Bearer "+token}}});
-   const {error:saveError}=await scoped.from("arthur_diagnosticos_financeiros").upsert({
-    usuario_id:data.user.id,provedor_prioritario:priority.provedor,resultado:results.map(r=>({
-     modo:r.modo,provedor:r.provedor||null,modelo:r.modelo_efetivo||null,completo:!!(r.cinco_titulos&&r.formato_completo)
-    })),atualizado_em:new Date().toISOString()
-   },{onConflict:"usuario_id"});
-   if(saveError)return Response.json({ambiente:"Dados sintéticos",results,prioridadeSalva:false},{headers:{"Cache-Control":"private, no-store"}});
-  }
-  return Response.json({prioridade:priority?.provedor||null,prioridadeSalva:!!priority,ambiente:"Dados sintéticos; nenhuma alteração financeira",results},{headers:{"Cache-Control":"private, no-store"}});
+  return Response.json({ambiente:"Dados sintéticos; sem gravação financeira ou troca de roteamento",results},{headers:{"Cache-Control":"private, no-store"}});
  }catch{return Response.json({error:"O diagnóstico não foi concluído."},{status:502});}
 }

@@ -1,6 +1,6 @@
 import {financialReportIntent} from "../../../lib/financial-report-intent.mjs";
 import {initScan,advanceScan,scanOrigin} from "../../../lib/scan-export.js";
-import {parseSlash} from "../../../lib/slash-commands.js";
+import {chatCommand} from "../../../lib/slash-commands.js";
 import { createClient } from "@supabase/supabase-js";
 import { waitUntil } from "@vercel/functions";
 import { POST as answer } from "../agente/route";
@@ -119,7 +119,7 @@ export async function POST(request) {
   if(!chat)return reply(404,{error:"Conversa não encontrada."});
   const {error}=await ctx.db.from("arthur_chat_jobs").insert({id,usuario_id:ctx.user,conversa_id:payload.conversationId,payload:{...payload,requestId:id}});
   if(error && error.code!=="23505")return reply(500,{error:"Não consegui iniciar a consulta. Verifique a atualização do banco."});
-  if(parseSlash(payload.message).command==="varredura"){
+  if(chatCommand(payload.message).command==="varredura"){
     const origin=scanOrigin(request);
     waitUntil((async()=>{
       await initScan(ctx.db,ctx.user,id,payload.message);

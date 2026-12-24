@@ -12,7 +12,7 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 // Exercita o mesmo bloco usado pela rota, sem chamar serviços ou gravar dados.
 const propose = new AsyncFunction("args", "message", "attachments", "reportedPaymentIntent",
   "reportedPaymentDate", "todaySaoPaulo", "normalizeAction", "explicitActionRequest",
-  "affirmative", "stageAction", "supabase",
+  "affirmative", "stageAction", "supabase", "slash",
   "let toolResult;\n" + route.slice(from + start.length, to) + "\nreturn toolResult;");
 
 function run(args, message, paid) {
@@ -21,7 +21,7 @@ function run(args, message, paid) {
     async (action, data, authorized) => ({ action, data, authorized }),
     { from: () => ({ select() { return this; }, eq() { return this; },
       async maybeSingle() { return { data: { descricao: "Mycaty", valor: 123,
-        status: "aberto", atualizado_em: "v1" }, error: null }; } }) });
+        status: "aberto", atualizado_em: "v1" }, error: null }; } }) }, {command:""});
 }
 
 test("proposta de baixa com pagamento informado não acessa variável antes de inicializar", async () => {
@@ -30,7 +30,7 @@ test("proposta de baixa com pagamento informado não acessa variável antes de i
   assert.equal(result.action, "baixar_financeiro");
   assert.equal(result.data.data, "2026-12-22");
   assert.equal(result.data.banco, "Não informado");
-  assert.equal(result.authorized, true);
+  assert.equal(result.authorized, undefined);
 });
 
 test("proposta sem relato de pagamento não cria baixa documentada", async () => {
@@ -38,5 +38,5 @@ test("proposta sem relato de pagamento não cria baixa documentada", async () =>
     descricao: "Mycaty", valor: 123 }, "registrar conta", false);
   assert.equal(result.action, "criar_financeiro");
   assert.equal(result.data.baixa_documentada, undefined);
-  assert.equal(result.authorized, false);
+  assert.equal(result.authorized, undefined);
 });
